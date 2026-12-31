@@ -309,7 +309,7 @@
       'cjh123@gmail.com'
     ];
 
-    const APP_VERSION = '2.1.0';
+    const APP_VERSION = '2.1.1';
     const MAX_WEEKS = 22;
     const MIN_SEATS_GRID = 35; // 點名表與名冊微調格預設至少 35 號
     const PRINT_CONFIRM_THRESHOLD = 160; // 超過此頁數提醒分批列印
@@ -338,13 +338,13 @@
 
     const DEFAULT_SETTINGS = {
       schoolName: '臺中市立豐東國民中學',
-      activeSemesterId: '115-2',
+      activeSemesterId: '115-1',
       semesters: {
-        '115-2': {
-          id: '115-2',
+        '115-1': {
+          id: '115-1',
           year: 115,
-          term: 2,
-          startDate: '2027-02-11',
+          term: 1,
+          startDate: '2026-08-31',
           archived: false,
           createdAt: Date.now()
         }
@@ -965,11 +965,11 @@
       snapshots: {},         // { snapId: { createdAt, createdBy, semId, reason, classCount, studentCount, data } }
       logs: {},              // { logId: { action, detail, actorEmail, actorRole, actorName, createdAt } }
       backupsMeta: {},       // { bkId: { createdAt, createdBy, note, sizeBytes, stats } }
-      publicSummaryMeta: null, // { updatedAt, semesterId, totalClasses, totalStudents }
+      publicSummaryMeta: null, // { updatedAt, semesterId, year, term, totalClasses, totalStudents }
 
       // 分頁一：列印設定
       pr: {
-        pickDate: '2027-02-22',
+        pickDate: '2026-09-14',
         weekStart: 3,
         weekEnd: 3,
         includeSubjects: true,
@@ -1031,9 +1031,9 @@
     // 4. 衍生資料與輔助查詢（含公開統計摘要同步）
     // =========================================================================
     function getActiveSem() {
-      const id = state.settings.activeSemesterId || '115-2';
+      const id = state.settings.activeSemesterId || '115-1';
       return (state.settings.semesters && state.settings.semesters[id]) || {
-        id, year: 115, term: 2, startDate: '2027-02-11', archived: false
+        id, year: 115, term: 1, startDate: '2026-08-31', archived: false
       };
     }
 
@@ -1086,9 +1086,9 @@
 
     // 建構「僅當前學期、完全不含個資」之公開統計摘要物件
     function buildPublicRosterSummary(settingsObj, rosterObj) {
-      const semId = settingsObj.activeSemesterId || '115-2';
+      const semId = settingsObj.activeSemesterId || '115-1';
       const sem = (settingsObj.semesters && settingsObj.semesters[semId]) || {
-        id: semId, year: 115, term: 2, startDate: ''
+        id: semId, year: 115, term: 1, startDate: ''
       };
       const grades = {};
       const classes = {};
@@ -1147,6 +1147,8 @@
         state.publicSummaryMeta = {
           updatedAt: summary.updatedAt,
           semesterId: summary.semesterId,
+          year: summary.year,
+          term: summary.term,
           totalClasses: summary.totalClasses,
           totalStudents: summary.totalStudents
         };
@@ -1440,6 +1442,8 @@
         state.publicSummaryMeta = pubVal && typeof pubVal === 'object' ? {
           updatedAt: pubVal.updatedAt || 0,
           semesterId: pubVal.semesterId || '',
+          year: Number(pubVal.year) || 0,
+          term: Number(pubVal.term) || 0,
           totalClasses: Number(pubVal.totalClasses) || 0,
           totalStudents: Number(pubVal.totalStudents) || 0
         } : null;
@@ -3276,6 +3280,8 @@
     // =========================================================================
     function renderSystemTab() {
       const sem = getActiveSem();
+      const expectedSemId = makeSemId(sem.year, sem.term);
+      const isSemIdMismatch = sem.id !== expectedSemId || state.settings.activeSemesterId !== expectedSemId;
       const period = getSemesterPeriod(sem.year, sem.term);
       const allSems = Object.values(state.settings.semesters || {})
         .sort((a, b) => (b.year - a.year) || (b.term - a.term));
@@ -3308,13 +3314,36 @@
 
       const rStats = getRosterStats();
       const pubMeta = state.publicSummaryMeta;
-      const pubInSync = !!(pubMeta && pubMeta.semesterId === sem.id && pubMeta.totalClasses === rStats.classCount && pubMeta.totalStudents === rStats.studentCount);
+      const pubInSync = !!(
+        !isSemIdMismatch &&
+        pubMeta &&
+        pubMeta.semesterId === expectedSemId &&
+        pubMeta.year === Number(sem.year) &&
+        pubMeta.term === Number(sem.term) &&
+        pubMeta.totalClasses === rStats.classCount &&
+        pubMeta.totalStudents === rStats.studentCount
+      );
 
       return `
         <div class="space-y-4 anim-in">
           <!-- 1. 學期設定與封存切換 -->
           <section class="bg-white border border-slate-200 rounded-2xl p-5 space-y-4 shadow-sm">
             <h2 class="font-bold text-slate-900 text-sm sm:text-base">學期設定</h2>
+
+            ${isSemIdMismatch ? `
+              <div class="bg-amber-50 border border-amber-300 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-950">
+                <div class="leading-relaxed">
+                  <strong>偵測到學期代碼與設定不一致：</strong>
+                  目前資料庫代碼為 <code class="px-1.5 py-0.5 rounded bg-white border border-amber-300 font-mono font-bold">${esc(state.settings.activeSemesterId)}</code>，
+                  但設定內容為 <strong>${esc(getSemLabel(sem))}</strong>（應為 <code class="px-1.5 py-0.5 rounded bg-white border border-amber-300 font-mono font-bold">${esc(expectedSemId)}</code>）。
+                  點擊右側按鈕即可將現有名冊、課表、假日、快照標記與公開統計摘要<strong>一併安全遷移至 ${esc(expectedSemId)}</strong>，無須重新匯入 Excel。
+                </div>
+                <button type="button" id="sys-fix-sem-id" class="shrink-0 px-3.5 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold shadow-sm">
+                  立即修正為 ${esc(expectedSemId)}
+                </button>
+              </div>
+            ` : ''}
+
             <div class="flex flex-wrap items-end gap-3">
               <div>
                 <label class="block text-xs text-slate-500 mb-1">學校名稱</label>
@@ -3338,7 +3367,7 @@
               <button type="button" id="sys-save-sem" class="h-10 px-4 rounded-xl bg-forest-700 hover:bg-forest-800 text-white text-sm font-semibold">保存設定</button>
             </div>
             <p class="text-xs text-slate-500">
-              ${esc(getSemLabel(sem))}期間：${esc(period.rocStart)} ~ ${esc(period.rocEnd)}（${esc(period.start)} ~ ${esc(period.end)}）。第 1 學期為學年 8/1 至隔年 1/31，第 2 學期為隔年 2/1 至 7/31。
+              ${esc(getSemLabel(sem))}（目前代碼：<code class="px-1 py-0.5 bg-slate-100 rounded font-mono text-slate-700">${esc(state.settings.activeSemesterId)}</code>）期間：${esc(period.rocStart)} ~ ${esc(period.rocEnd)}（${esc(period.start)} ~ ${esc(period.end)}）。第 1 學期為學年 8/1 至隔年 1/31，第 2 學期為隔年 2/1 至 7/31。
             </p>
 
             <div class="pt-3 border-t border-slate-100 space-y-3">
@@ -3349,7 +3378,7 @@
                   return `<button type="button" data-sys-switch-sem="${esc(s.id)}" class="px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold border transition ${active
                     ? 'bg-forest-700 text-white border-forest-700'
                     : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'}">
-                    ${esc(getSemLabel(s))}${active ? ' · 使用中' : ' · 已封存'}
+                    ${esc(getSemLabel(s))}（${esc(s.id)}）${active ? ' · 使用中' : ' · 已封存'}
                   </button>`;
                 }).join('')}
               </div>
@@ -3456,9 +3485,9 @@
               ${pubMeta ? `
                 <div class="space-y-0.5 text-slate-700 tabular-nums">
                   <div>
-                    目前公開摘要：<strong>${esc(pubMeta.semesterId)}</strong> · <strong>${pubMeta.totalClasses}</strong> 班 · <strong>${pubMeta.totalStudents}</strong> 人
+                    目前公開摘要：<strong>${esc(pubMeta.semesterId)}</strong>${pubMeta.year && pubMeta.term ? `（${pubMeta.year} 學年度第 ${pubMeta.term} 學期）` : ''} · <strong>${pubMeta.totalClasses}</strong> 班 · <strong>${pubMeta.totalStudents}</strong> 人
                     <span class="ml-1.5 px-2 py-0.5 rounded-full text-[11px] font-semibold ${pubInSync ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}">
-                      ${pubInSync ? '與當前名冊一致' : '待更新（請重新發布）'}
+                      ${isSemIdMismatch ? `代碼不一致（${esc(state.settings.activeSemesterId)} → ${esc(expectedSemId)}）` : (pubInSync ? '與當前名冊一致' : '待更新（請重新發布）')}
                     </span>
                   </div>
                   <div class="text-slate-500">最後發布時間：${esc(formatDateTimeTW(pubMeta.updatedAt))}</div>
@@ -3656,32 +3685,178 @@
         </div>`;
     }
 
-    function bindSystemEvents() {
-      // 1. 學期設定
-      document.getElementById('sys-save-sem').onclick = async () => {
-        const schoolName = document.getElementById('sys-school').value.trim() || DEFAULT_SETTINGS.schoolName;
-        const year = Number(document.getElementById('sys-year').value);
-        const term = Number(document.getElementById('sys-term').value);
-        const startDate = document.getElementById('sys-start').value;
-        const p = getSemesterPeriod(year, term);
-        if (!startDate || startDate < p.start || startDate > p.end) {
-          toast(`開學日必須落在 ${year} 學年度第 ${term} 學期期間（${p.start} ~ ${p.end}）內`, 'error');
+    // 儲存學期設定；若學期代碼（年-學期）改變，執行原子性資料遷移
+    async function saveSemesterSettings({ schoolName, year, term, startDate, triggerBtn = null }) {
+      const p = getSemesterPeriod(year, term);
+      if (!startDate || startDate < p.start || startDate > p.end) {
+        toast(`開學日必須落在 ${year} 學年度第 ${term} 學期期間（${p.start} ~ ${p.end}）內`, 'error');
+        return;
+      }
+
+      const oldSemId = state.settings.activeSemesterId;
+      const oldSem = (state.settings.semesters && state.settings.semesters[oldSemId]) || {
+        id: oldSemId, year, term, startDate, archived: false
+      };
+      const newSemId = makeSemId(year, term);
+
+      // 代碼未變：僅更新欄位並確保內部 id 與鍵一致
+      if (oldSemId === newSemId) {
+        if (triggerBtn) triggerBtn.disabled = true;
+        try {
+          const nextSem = { ...oldSem, id: newSemId, year, term, startDate };
+          await db.ref().update({
+            'attendance/settings/schoolName': schoolName,
+            [`attendance/settings/semesters/${newSemId}`]: nextSem
+          });
+          state.settings.schoolName = schoolName;
+          state.settings.semesters[newSemId] = nextSem;
+          document.title = `${schoolName} · 點名表列印系統`;
+          await syncPublicRosterSummary({ silent: true });
+          await addLog('修改學期設定', `${year} 學年度第 ${term} 學期（${newSemId}），開學日 ${startDate}`);
+          toast('學期設定已保存', 'success');
+          render();
+        } catch (err) {
+          toast(`保存失敗：${err.message || err.code}`, 'error');
+          if (triggerBtn && triggerBtn.isConnected) triggerBtn.disabled = false;
+        }
+        return;
+      }
+
+      // 代碼改變（例如 115-2 → 115-1）：先確認目標代碼不存在，再原子遷移相關節點
+      if (state.settings.semesters && state.settings.semesters[newSemId]) {
+        toast(`學期「${year} 學年度第 ${term} 學期（${newSemId}）」已存在，無法覆蓋。請直接點擊上方學期按鈕切換！`, 'error');
+        return;
+      }
+
+      const ok = await confirmModal(
+        `偵測到學期代碼將從「${oldSemId}」變更為「${newSemId}」（${year} 學年度第 ${term} 學期）。\n\n系統將自動把目前位於 ${oldSemId} 底下的所有資料（名冊、課表、假日、ispace 同步紀錄與名冊快照標記）一併遷移至 ${newSemId}，並更新公開統計摘要，舊代碼 ${oldSemId} 將移除。\n\n是否立即執行修正與遷移？`,
+        { title: '確認修正學期代碼並遷移資料', confirmText: `遷移至 ${newSemId}` }
+      );
+      if (!ok) return;
+
+      if (triggerBtn) triggerBtn.disabled = true;
+      try {
+        const [rSnap, tSnap, hSnap, iSnap, snSnap, rNew, tNew, hNew] = await Promise.all([
+          db.ref(`attendance/rosters/${oldSemId}`).once('value'),
+          db.ref(`attendance/timetables/${oldSemId}`).once('value'),
+          db.ref(`attendance/holidays/${oldSemId}`).once('value'),
+          db.ref(`attendance/settings/ispaceSync/${oldSemId}`).once('value'),
+          db.ref('attendance/snapshots').once('value'),
+          db.ref(`attendance/rosters/${newSemId}`).once('value'),
+          db.ref(`attendance/timetables/${newSemId}`).once('value'),
+          db.ref(`attendance/holidays/${newSemId}`).once('value')
+        ]);
+
+        if (rNew.exists() || tNew.exists() || hNew.exists()) {
+          toast(`資料庫 ${newSemId} 路徑已殘留資料，為防止覆蓋已中止遷移，請先確認 Firebase 節點內容。`, 'error');
+          if (triggerBtn && triggerBtn.isConnected) triggerBtn.disabled = false;
           return;
         }
-        const semId = state.settings.activeSemesterId;
-        const nextSem = { ...state.settings.semesters[semId], year, term, startDate };
-        await db.ref().update({
+
+        const nextSem = { ...oldSem, id: newSemId, year, term, startDate };
+        const updates = {
           'attendance/settings/schoolName': schoolName,
-          [`attendance/settings/semesters/${semId}`]: nextSem
+          'attendance/settings/activeSemesterId': newSemId,
+          [`attendance/settings/semesters/${newSemId}`]: nextSem,
+          [`attendance/settings/semesters/${oldSemId}`]: null
+        };
+
+        const rVal = rSnap.val();
+        const tVal = tSnap.val();
+        const hVal = hSnap.val();
+        const iVal = iSnap.val();
+        const snVal = snSnap.val() || {};
+
+        if (rVal && Object.keys(rVal).length > 0) {
+          updates[`attendance/rosters/${newSemId}`] = rVal;
+          updates[`attendance/rosters/${oldSemId}`] = null;
+        } else if (rVal != null) {
+          updates[`attendance/rosters/${oldSemId}`] = null;
+        }
+
+        if (tVal && Object.keys(tVal).length > 0) {
+          updates[`attendance/timetables/${newSemId}`] = tVal;
+          updates[`attendance/timetables/${oldSemId}`] = null;
+        } else if (tVal != null) {
+          updates[`attendance/timetables/${oldSemId}`] = null;
+        }
+
+        if (hVal && Object.keys(hVal).length > 0) {
+          updates[`attendance/holidays/${newSemId}`] = hVal;
+          updates[`attendance/holidays/${oldSemId}`] = null;
+        } else if (hVal != null) {
+          updates[`attendance/holidays/${oldSemId}`] = null;
+        }
+
+        if (iVal != null) {
+          updates[`attendance/settings/ispaceSync/${newSemId}`] = iVal;
+          updates[`attendance/settings/ispaceSync/${oldSemId}`] = null;
+        }
+
+        let migratedSnapCount = 0;
+        Object.entries(snVal).forEach(([snId, sn]) => {
+          if (sn && sn.semId === oldSemId) {
+            updates[`attendance/snapshots/${snId}/semId`] = newSemId;
+            migratedSnapCount++;
+          }
         });
+
+        await db.ref().update(updates);
+
+        // 同步更新本地記憶體狀態
         state.settings.schoolName = schoolName;
-        state.settings.semesters[semId] = nextSem;
+        state.settings.activeSemesterId = newSemId;
+        delete state.settings.semesters[oldSemId];
+        state.settings.semesters[newSemId] = nextSem;
+        if (!state.settings.ispaceSync) state.settings.ispaceSync = {};
+        if (iVal != null) state.settings.ispaceSync[newSemId] = iVal;
+        delete state.settings.ispaceSync[oldSemId];
+
+        state.rosters = rVal || {};
+        state.timetables = tVal || {};
+        state.holidays = hVal || {};
+        Object.entries(state.snapshots || {}).forEach(([, sn]) => {
+          if (sn && sn.semId === oldSemId) sn.semId = newSemId;
+        });
+
         document.title = `${schoolName} · 點名表列印系統`;
+        syncSelectionDefaults();
         await syncPublicRosterSummary({ silent: true });
-        await addLog('修改學期設定', `${year} 學年度第 ${term} 學期，開學日 ${startDate}`);
-        toast('學期設定已保存', 'success');
+        await addLog(
+          '修正學期代碼與遷移資料',
+          `${oldSemId} → ${newSemId}（${year} 學年度第 ${term} 學期，開學日 ${startDate}${migratedSnapCount ? `，同步更新 ${migratedSnapCount} 筆快照標記` : ''}）`
+        );
+        toast(`已完成學期代碼修正與資料遷移（${oldSemId} → ${newSemId}）`, 'success');
         render();
+      } catch (err) {
+        console.error('saveSemesterSettings migrate failed:', err);
+        toast(`遷移失敗：${err.message || err.code}`, 'error');
+        if (triggerBtn && triggerBtn.isConnected) triggerBtn.disabled = false;
+      }
+    }
+
+    function bindSystemEvents() {
+      // 1. 學期設定
+      const readSemForm = () => {
+        const sem = getActiveSem();
+        return {
+          schoolName: document.getElementById('sys-school').value.trim() || DEFAULT_SETTINGS.schoolName,
+          year: Number(document.getElementById('sys-year').value) || Number(sem.year),
+          term: Number(document.getElementById('sys-term').value) || Number(sem.term),
+          startDate: document.getElementById('sys-start').value || sem.startDate
+        };
       };
+
+      document.getElementById('sys-save-sem').onclick = (e) => {
+        saveSemesterSettings({ ...readSemForm(), triggerBtn: e.currentTarget });
+      };
+
+      const fixSemBtn = document.getElementById('sys-fix-sem-id');
+      if (fixSemBtn) {
+        fixSemBtn.onclick = (e) => {
+          saveSemesterSettings({ ...readSemForm(), triggerBtn: e.currentTarget });
+        };
+      }
 
       document.querySelectorAll('[data-sys-switch-sem]').forEach(btn => {
         btn.onclick = async () => {
