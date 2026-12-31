@@ -1,0 +1,3205 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>校園班級點名系統 | register</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Noto Sans TC"', '"PingFang TC"', '"Microsoft JhengHei"', 'system-ui', 'sans-serif']
+          }
+        }
+      }
+    };
+  </script>
+  <!-- 如未來要額外掛載外部 firebase-config.js，可取消下行註解 -->
+  <!-- <script src="./firebase-config.js"></script> -->
+  <!-- Firebase v10.12.2 compat SDK（比照 ispace） -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+  <style>
+    html, body { background-color: #f8fafc; color: #0f172a; -webkit-tap-highlight-color: transparent; }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    .safe-pb { padding-bottom: calc(0.75rem + env(safe-area-inset-bottom)); }
+    @media print {
+      .no-print { display: none !important; }
+      body { background: #fff !important; }
+      .print-card { border: none !important; box-shadow: none !important; padding: 0 !important; }
+    }
+    @keyframes fadeInUp {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .anim-in { animation: fadeInUp 0.18s ease-out; }
+  </style>
+</head>
+<body class="font-sans antialiased min-h-screen flex flex-col">
+
+  <!-- Toast 容器 -->
+  <div id="toast-container" class="no-print fixed top-4 left-1/2 -translate-x-1/2 z-[100] flex flex-col gap-2 w-[92vw] max-w-md pointer-events-none"></div>
+
+  <!-- 共用 Modal 容器 -->
+  <div id="modal-root" class="no-print"></div>
+
+  <!-- 主應用程式掛載區 -->
+  <div id="app" class="flex-1 flex flex-col"></div>
+
+  <script>
+  (() => {
+    'use strict';
+
+    // =========================================================================
+    // 1. Firebase 設定區（已填入 register-e1c53 獨立專案設定）
+    //    若外部有載入 ./firebase-config.js 並定義 window.FIREBASE_CONFIG，會優先採用
+    // =========================================================================
+    const FALLBACK_FIREBASE_CONFIG = {
+      apiKey: "AIzaSyAfJMfUMYTDEKsYHuTzehBzPsHzLw0W4zo",
+      authDomain: "register-e1c53.firebaseapp.com",
+      databaseURL: "https://register-e1c53-default-rtdb.asia-southeast1.firebasedatabase.app",
+      projectId: "register-e1c53",
+      storageBucket: "register-e1c53.firebasestorage.app",
+      messagingSenderId: "899707870449",
+      appId: "1:899707870449:web:382bc79aff807abedd1d50"
+    };
+
+    // 管理員帳號清單（須與 database.rules.json 一致）
+    const ADMIN_EMAILS = [
+      'sysop@mail.ftjh.tc.edu.tw',
+      'cjh123@gmail.com'
+    ];
+
+    const APP_VERSION = '1.0.0';
+
+    const DEFAULT_CONFIG = {
+      schoolName: '校園班級點名系統',
+      semester: '115學年度第1學期',
+      periods: [
+        { id: 'p0', name: '早自習', order: 0 },
+        { id: 'p1', name: '第 1 節', order: 1 },
+        { id: 'p2', name: '第 2 節', order: 2 },
+        { id: 'p3', name: '第 3 節', order: 3 },
+        { id: 'p4', name: '第 4 節', order: 4 },
+        { id: 'p5', name: '第 5 節', order: 5 },
+        { id: 'p6', name: '第 6 節', order: 6 },
+        { id: 'p7', name: '第 7 節', order: 7 },
+        { id: 'p8', name: '第 8 節', order: 8 }
+      ],
+      statuses: [
+        { key: 'present', label: '出席', short: '出', color: 'emerald', isAbnormal: false },
+        { key: 'late', label: '遲到', short: '遲', color: 'amber', isAbnormal: true },
+        { key: 'absent', label: '缺席', short: '缺', color: 'rose', isAbnormal: true },
+        { key: 'sick', label: '病假', short: '病', color: 'sky', isAbnormal: true },
+        { key: 'personal', label: '事假', short: '事', color: 'indigo', isAbnormal: true },
+        { key: 'official', label: '公假', short: '公', color: 'teal', isAbnormal: true },
+        { key: 'early', label: '早退', short: '早', color: 'orange', isAbnormal: true }
+      ]
+    };
+
+    const STATUS_COLORS = {
+      emerald: { active: 'bg-emerald-600 text-white border-emerald-600 shadow-sm', idle: 'bg-white text-emerald-700 border-slate-200 hover:bg-emerald-50', badge: 'bg-emerald-100 text-emerald-800 border-emerald-200', row: 'bg-white border-slate-200' },
+      amber:   { active: 'bg-amber-500 text-white border-amber-500 shadow-sm',     idle: 'bg-white text-amber-700 border-slate-200 hover:bg-amber-50',     badge: 'bg-amber-100 text-amber-800 border-amber-200',     row: 'bg-amber-50/70 border-amber-300' },
+      rose:    { active: 'bg-rose-600 text-white border-rose-600 shadow-sm',       idle: 'bg-white text-rose-700 border-slate-200 hover:bg-rose-50',       badge: 'bg-rose-100 text-rose-800 border-rose-200',       row: 'bg-rose-50/70 border-rose-300' },
+      sky:     { active: 'bg-sky-600 text-white border-sky-600 shadow-sm',         idle: 'bg-white text-sky-700 border-slate-200 hover:bg-sky-50',         badge: 'bg-sky-100 text-sky-800 border-sky-200',         row: 'bg-sky-50/70 border-sky-300' },
+      indigo:  { active: 'bg-indigo-600 text-white border-indigo-600 shadow-sm',   idle: 'bg-white text-indigo-700 border-slate-200 hover:bg-indigo-50',   badge: 'bg-indigo-100 text-indigo-800 border-indigo-200',   row: 'bg-indigo-50/70 border-indigo-300' },
+      teal:    { active: 'bg-teal-600 text-white border-teal-600 shadow-sm',       idle: 'bg-white text-teal-700 border-slate-200 hover:bg-teal-50',       badge: 'bg-teal-100 text-teal-800 border-teal-200',       row: 'bg-teal-50/70 border-teal-300' },
+      orange:  { active: 'bg-orange-500 text-white border-orange-500 shadow-sm',   idle: 'bg-white text-orange-700 border-slate-200 hover:bg-orange-50',   badge: 'bg-orange-100 text-orange-800 border-orange-200',   row: 'bg-orange-50/70 border-orange-300' },
+      slate:   { active: 'bg-slate-600 text-white border-slate-600 shadow-sm',     idle: 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50',     badge: 'bg-slate-100 text-slate-800 border-slate-200',     row: 'bg-slate-50 border-slate-300' }
+    };
+
+    // =========================================================================
+    // 2. SVG 圖示庫（內嵌避免校園防火牆擋 CDN）
+    // =========================================================================
+    const ICONS = {
+      check: '<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>',
+      clipboard: '<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/></svg>',
+      shield: '<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 3l7 4v5c0 5-3.5 8.5-7 9-3.5-.5-7-4-7-9V7l7-4z"/></svg>',
+      users: '<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17 20v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2m8-10a4 4 0 100-8 4 4 0 000 8zm14 10v-2a4 4 0 00-3-3.87m-4-12a4 4 0 010 7.75"/></svg>',
+      logout: '<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a2 2 0 01-2 2H6a2 2 0 01-2-2V7a2 2 0 012-2h5a2 2 0 012 2v1"/></svg>',
+      plus: '<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/></svg>',
+      trash: '<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6M9 7V4h6v3M4 7h16"/></svg>',
+      edit: '<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>',
+      download: '<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5 5-5M12 15V3"/></svg>',
+      upload: '<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M17 8l-5-5-5 5M12 3v12"/></svg>',
+      refresh: '<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h5M20 20v-5h-5M5.636 18.364A9 9 0 1018.364 5.636L20 7M4 17l1.636 1.364"/></svg>',
+      alert: '<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/></svg>',
+      copy: '<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"/></svg>',
+      print: '<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 9V2h12v7M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2M6 14h12v8H6v-8z"/></svg>',
+      cloud: '<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 15a4 4 0 004 4h11a3 3 0 00.5-5.95A5.5 5.5 0 007.8 9.2 4 4 0 003 15z"/></svg>',
+      chevronL: '<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/></svg>',
+      chevronR: '<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>',
+      close: '<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>'
+    };
+
+    // =========================================================================
+    // 3. 工具函式
+    // =========================================================================
+    function esc(v) {
+      return String(v == null ? '' : v)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function emailToKey(email) {
+      return String(email || '').trim().toLowerCase().replace(/\./g, ',');
+    }
+
+    function isAdminEmail(email) {
+      const e = String(email || '').trim().toLowerCase();
+      return ADMIN_EMAILS.includes(e);
+    }
+
+    function getTodayTW() {
+      try {
+        return new Intl.DateTimeFormat('en-CA', {
+          timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit'
+        }).format(new Date());
+      } catch {
+        const d = new Date(Date.now() + 8 * 3600 * 1000);
+        return d.toISOString().slice(0, 10);
+      }
+    }
+
+    function shiftDateStr(dateStr, deltaDays) {
+      const parts = String(dateStr || getTodayTW()).split('-').map(Number);
+      const dt = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] + deltaDays));
+      const y = dt.getUTCFullYear();
+      const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
+      const d = String(dt.getUTCDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+
+    function getWeekdayTW(dateStr) {
+      const parts = String(dateStr || getTodayTW()).split('-').map(Number);
+      const dt = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]));
+      return ['日', '一', '二', '三', '四', '五', '六'][dt.getUTCDay()];
+    }
+
+    function formatDateTimeTW(ts) {
+      if (!ts) return '—';
+      try {
+        return new Intl.DateTimeFormat('zh-TW', {
+          timeZone: 'Asia/Taipei',
+          year: 'numeric', month: '2-digit', day: '2-digit',
+          hour: '2-digit', minute: '2-digit', hour12: false
+        }).format(new Date(ts));
+      } catch {
+        return new Date(ts).toLocaleString();
+      }
+    }
+
+    function formatBytes(bytes) {
+      if (!bytes && bytes !== 0) return '—';
+      if (bytes < 1024) return `${bytes} B`;
+      if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+      return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+    }
+
+    function detectInAppBrowser() {
+      const ua = navigator.userAgent || '';
+      if (/Line\//i.test(ua)) return 'LINE';
+      if (/FBAN|FBAV/i.test(ua)) return 'Facebook';
+      if (/Instagram/i.test(ua)) return 'Instagram';
+      if (/MicroMessenger/i.test(ua)) return 'WeChat';
+      return null;
+    }
+
+    function toast(msg, type = 'info') {
+      const container = document.getElementById('toast-container');
+      if (!container) return;
+      const styles = {
+        success: 'bg-emerald-700 text-white',
+        error: 'bg-rose-700 text-white',
+        warn: 'bg-amber-600 text-white',
+        info: 'bg-slate-800 text-white'
+      };
+      const el = document.createElement('div');
+      el.className = `pointer-events-auto anim-in px-4 py-2.5 rounded-xl shadow-lg text-sm font-medium flex items-center gap-2 ${styles[type] || styles.info}`;
+      el.textContent = msg;
+      container.appendChild(el);
+      setTimeout(() => {
+        el.style.transition = 'opacity 0.25s ease';
+        el.style.opacity = '0';
+        setTimeout(() => el.remove(), 260);
+      }, 3200);
+    }
+
+    async function copyText(text) {
+      try {
+        if (navigator.clipboard && window.isSecureContext) {
+          await navigator.clipboard.writeText(text);
+          toast('已複製到剪貼簿', 'success');
+          return true;
+        }
+      } catch {}
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        ta.remove();
+        toast('已複製到剪貼簿', 'success');
+        return true;
+      } catch {
+        toast('無法自動複製，請手動選取複製', 'warn');
+        return false;
+      }
+    }
+
+    function downloadFile(content, filename, mime = 'application/json;charset=utf-8') {
+      const blob = new Blob([content], { type: mime });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    function csvCell(v) {
+      const s = String(v == null ? '' : v);
+      if (/[",\r\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+      return s;
+    }
+
+    function toCSV(rows) {
+      return '\uFEFF' + rows.map(r => r.map(csvCell).join(',')).join('\r\n');
+    }
+
+    function parseTabularLines(text) {
+      return String(text || '')
+        .replace(/\r\n/g, '\n')
+        .replace(/\r/g, '\n')
+        .split('\n')
+        .map(line => line.trim())
+        .filter(Boolean)
+        .map(line => {
+          if (line.includes('\t')) return line.split('\t').map(c => c.trim());
+          // 支援基本 CSV 雙引號解析
+          const cols = [];
+          let cur = '';
+          let inQ = false;
+          for (let i = 0; i < line.length; i++) {
+            const ch = line[i];
+            if (inQ) {
+              if (ch === '"' && line[i + 1] === '"') { cur += '"'; i++; }
+              else if (ch === '"') inQ = false;
+              else cur += ch;
+            } else {
+              if (ch === '"') inQ = true;
+              else if (ch === ',') { cols.push(cur.trim()); cur = ''; }
+              else cur += ch;
+            }
+          }
+          cols.push(cur.trim());
+          return cols;
+        });
+    }
+
+    function openModal({ title, bodyHtml, footerHtml = '', size = 'max-w-lg', onBind }) {
+      const root = document.getElementById('modal-root');
+      root.innerHTML = `
+        <div id="active-modal-backdrop" class="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div class="anim-in bg-white w-full ${size} rounded-t-2xl sm:rounded-2xl shadow-2xl border border-slate-200 flex flex-col max-h-[92vh]">
+            <div class="flex items-center justify-between px-5 py-3.5 border-b border-slate-100 shrink-0">
+              <h3 class="font-bold text-slate-900 text-base">${esc(title)}</h3>
+              <button type="button" data-modal-close class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition">${ICONS.close}</button>
+            </div>
+            <div class="p-5 overflow-y-auto flex-1 text-sm text-slate-700">${bodyHtml}</div>
+            ${footerHtml ? `<div class="px-5 py-3.5 border-t border-slate-100 bg-slate-50/70 rounded-b-2xl flex items-center justify-end gap-2 shrink-0">${footerHtml}</div>` : ''}
+          </div>
+        </div>
+      `;
+      const backdrop = document.getElementById('active-modal-backdrop');
+      root.querySelectorAll('[data-modal-close]').forEach(btn => btn.addEventListener('click', closeModal));
+      backdrop.addEventListener('click', (e) => { if (e.target === backdrop) closeModal(); });
+      if (typeof onBind === 'function') onBind(root);
+    }
+
+    function closeModal() {
+      const root = document.getElementById('modal-root');
+      if (root) root.innerHTML = '';
+    }
+
+    function confirmModal(message, { title = '請確認操作', confirmText = '確認', danger = false } = {}) {
+      return new Promise(resolve => {
+        let settled = false;
+        const done = (val) => { if (!settled) { settled = true; closeModal(); resolve(val); } };
+        openModal({
+          title,
+          bodyHtml: `<p class="text-slate-700 leading-relaxed whitespace-pre-line">${esc(message)}</p>`,
+          footerHtml: `
+            <button type="button" id="cf-cancel" class="px-4 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 text-sm font-medium">取消</button>
+            <button type="button" id="cf-ok" class="px-4 py-2 rounded-lg text-white text-sm font-medium ${danger ? 'bg-rose-600 hover:bg-rose-700' : 'bg-indigo-600 hover:bg-indigo-700'}">${esc(confirmText)}</button>
+          `,
+          onBind: (root) => {
+            root.querySelector('#cf-cancel').onclick = () => done(false);
+            root.querySelector('#cf-ok').onclick = () => done(true);
+            root.querySelectorAll('[data-modal-close]').forEach(b => b.addEventListener('click', () => done(false)));
+          }
+        });
+      });
+    }
+
+    function sanitizeKey(str) {
+      return String(str || '').trim().replace(/[.#$\[\]\/]/g, '_');
+    }
+
+    // =========================================================================
+    // 4. 全域狀態
+    // =========================================================================
+    const state = {
+      configError: false,
+      fbReady: false,
+      connected: true,
+      authLoading: true,
+      user: null,
+      role: null, // 'admin' | 'teacher' | 'unverified' | 'denied' | 'disabled'
+      teacherProfile: null,
+      view: 'attendance', // 'attendance' | 'admin'
+      adminTab: 'overview', // 'overview' | 'rosters' | 'teachers' | 'settings' | 'backups'
+
+      config: JSON.parse(JSON.stringify(DEFAULT_CONFIG)),
+      classes: {}, // { classId: { name, grade, order, homeroom, active } }
+      rosters: {}, // { classId: { studentId: { seat, name, studentNo, active, note } } }
+      teachers: {}, // (admin only) { emailKey: { email, name, enabled, note, updatedAt } }
+      backupsMeta: {}, // (admin only)
+
+      // 前台點名狀態
+      att: {
+        date: getTodayTW(),
+        periodId: '',
+        classId: '',
+        dateRecords: {}, // attendance/{date}
+        draftRecords: {}, // { studentId: statusKey }
+        subject: '',
+        note: '',
+        dirty: false,
+        saving: false,
+        onlyAbnormal: false,
+        loadingRoster: false
+      },
+
+      // 後台總覽狀態
+      ov: {
+        date: getTodayTW(),
+        periodFilter: 'all',
+        classFilter: 'all',
+        statusFilter: 'all',
+        search: '',
+        mode: 'daily', // 'daily' | 'range'
+        rangeStart: shiftDateStr(getTodayTW(), -6),
+        rangeEnd: getTodayTW(),
+        rangeData: null,
+        rangeLoading: false
+      },
+
+      // 後台名冊管理狀態
+      rm: {
+        selectedClassId: '',
+        showInactive: true,
+        search: ''
+      },
+
+      // 後台教師白名單狀態
+      tm: {
+        search: '',
+        filter: 'all' // 'all' | 'enabled' | 'disabled'
+      },
+
+      // 備份還原狀態
+      bk: {
+        loading: false,
+        note: ''
+      }
+    };
+
+    let db = null;
+    let auth = null;
+    let dateAttRef = null;
+    let dateAttCallback = null;
+    let ovDateRef = null;
+    let ovDateCallback = null;
+
+    // 依序工具
+    function getSortedPeriods() {
+      const list = Array.isArray(state.config.periods) && state.config.periods.length
+        ? state.config.periods
+        : DEFAULT_CONFIG.periods;
+      return [...list].sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0));
+    }
+
+    function getStatuses() {
+      return Array.isArray(state.config.statuses) && state.config.statuses.length
+        ? state.config.statuses
+        : DEFAULT_CONFIG.statuses;
+    }
+
+    function getStatusMap() {
+      const m = {};
+      getStatuses().forEach(s => { m[s.key] = s; });
+      return m;
+    }
+
+    function getDefaultStatusKey() {
+      const list = getStatuses();
+      const present = list.find(s => !s.isAbnormal);
+      return present ? present.key : list[0].key;
+    }
+
+    function getSortedClasses(includeInactive = false) {
+      return Object.entries(state.classes || {})
+        .filter(([, c]) => c && (includeInactive || c.active !== false))
+        .sort(([idA, a], [idB, b]) => {
+          const oa = Number(a.order);
+          const ob = Number(b.order);
+          if (!Number.isNaN(oa) && !Number.isNaN(ob) && oa !== ob) return oa - ob;
+          return String(a.name || idA).localeCompare(String(b.name || idB), 'zh-Hant', { numeric: true });
+        });
+    }
+
+    function getSortedStudents(classId, includeInactive = false) {
+      const roster = state.rosters[classId] || {};
+      return Object.entries(roster)
+        .filter(([, s]) => s && (includeInactive || s.active !== false))
+        .sort(([, a], [, b]) => {
+          const sa = Number(a.seat);
+          const sb = Number(b.seat);
+          if (!Number.isNaN(sa) && !Number.isNaN(sb) && sa !== sb) return sa - sb;
+          return String(a.name || '').localeCompare(String(b.name || ''), 'zh-Hant');
+        });
+    }
+
+    function getCurrentPeriodName(pid) {
+      const p = getSortedPeriods().find(x => x.id === pid);
+      return p ? p.name : pid;
+    }
+
+    function getClassName(cid) {
+      const c = state.classes[cid];
+      return c ? c.name : cid;
+    }
+
+    // =========================================================================
+    // 5. Firebase 初始化與資料訂閱
+    // =========================================================================
+    function initFirebase() {
+      const cfg = window.FIREBASE_CONFIG || FALLBACK_FIREBASE_CONFIG;
+      if (!cfg || !cfg.apiKey || cfg.apiKey === 'YOUR_API_KEY' || !cfg.databaseURL || cfg.databaseURL.includes('YOUR_PROJECT_ID')) {
+        state.configError = true;
+        state.authLoading = false;
+        render();
+        return;
+      }
+      try {
+        if (!firebase.apps.length) firebase.initializeApp(cfg);
+        auth = firebase.auth();
+        db = firebase.database();
+        state.fbReady = true;
+
+        db.ref('.info/connected').on('value', snap => {
+          state.connected = snap.val() === true;
+          updateConnBadge();
+        });
+
+        auth.getRedirectResult().catch(err => {
+          if (err && err.code && err.code !== 'auth/null-user') {
+            toast(`登入錯誤：${err.message || err.code}`, 'error');
+          }
+        });
+
+        auth.onAuthStateChanged(async (user) => {
+          cleanupListeners();
+          state.user = user;
+          state.teacherProfile = null;
+          if (!user) {
+            state.role = null;
+            state.authLoading = false;
+            state.classes = {};
+            state.rosters = {};
+            state.teachers = {};
+            state.att.dateRecords = {};
+            render();
+            return;
+          }
+          state.authLoading = true;
+          render();
+          await checkPermissionAndLoad(user);
+        });
+      } catch (err) {
+        console.error(err);
+        state.configError = true;
+        state.authLoading = false;
+        render();
+      }
+    }
+
+    function cleanupListeners() {
+      if (dateAttRef && dateAttCallback) { dateAttRef.off('value', dateAttCallback); dateAttRef = null; dateAttCallback = null; }
+      if (ovDateRef && ovDateCallback) { ovDateRef.off('value', ovDateCallback); ovDateRef = null; ovDateCallback = null; }
+    }
+
+    function updateConnBadge() {
+      const el = document.getElementById('conn-badge');
+      if (!el) return;
+      if (state.connected) {
+        el.className = 'inline-flex items-center gap-1.5 text-[11px] font-medium px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200';
+        el.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>已連線';
+      } else {
+        el.className = 'inline-flex items-center gap-1.5 text-[11px] font-medium px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200';
+        el.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse"></span>離線重連中';
+      }
+    }
+
+    async function checkPermissionAndLoad(user) {
+      if (!user.emailVerified) {
+        state.role = 'unverified';
+        state.authLoading = false;
+        render();
+        return;
+      }
+
+      if (isAdminEmail(user.email)) {
+        state.role = 'admin';
+      } else {
+        try {
+          const eKey = emailToKey(user.email);
+          const snap = await db.ref(`settings/teachers/${eKey}`).once('value');
+          const data = snap.val();
+          if (!data) {
+            state.role = 'denied';
+            state.authLoading = false;
+            render();
+            return;
+          }
+          if (data.enabled !== true) {
+            state.role = 'disabled';
+            state.teacherProfile = data;
+            state.authLoading = false;
+            render();
+            return;
+          }
+          state.role = 'teacher';
+          state.teacherProfile = data;
+        } catch (err) {
+          console.error('Permission check failed:', err);
+          state.role = 'denied';
+          state.authLoading = false;
+          toast('檢查權限失敗，請確認已部署 database.rules.json', 'error');
+          render();
+          return;
+        }
+      }
+
+      try {
+        await loadCoreData();
+        state.authLoading = false;
+        render();
+      } catch (err) {
+        console.error(err);
+        state.authLoading = false;
+        toast(`讀取初始資料失敗：${err.message || err.code}`, 'error');
+        render();
+      }
+    }
+
+    async function loadCoreData() {
+      const [cfgSnap, clsSnap] = await Promise.all([
+        db.ref('settings/config').once('value'),
+        db.ref('classes').once('value')
+      ]);
+      const cfg = cfgSnap.val();
+      if (cfg && typeof cfg === 'object') {
+        state.config = {
+          schoolName: cfg.schoolName || DEFAULT_CONFIG.schoolName,
+          semester: cfg.semester || DEFAULT_CONFIG.semester,
+          periods: Array.isArray(cfg.periods) && cfg.periods.length ? cfg.periods : JSON.parse(JSON.stringify(DEFAULT_CONFIG.periods)),
+          statuses: Array.isArray(cfg.statuses) && cfg.statuses.length ? cfg.statuses : JSON.parse(JSON.stringify(DEFAULT_CONFIG.statuses))
+        };
+      } else {
+        state.config = JSON.parse(JSON.stringify(DEFAULT_CONFIG));
+      }
+      document.title = `${state.config.schoolName} | register`;
+      state.classes = clsSnap.val() || {};
+
+      const periods = getSortedPeriods();
+      if (!state.att.periodId || !periods.some(p => p.id === state.att.periodId)) {
+        state.att.periodId = periods[0] ? periods[0].id : 'p1';
+      }
+      const activeClasses = getSortedClasses(false);
+      if (!state.att.classId || !state.classes[state.att.classId]) {
+        state.att.classId = activeClasses[0] ? activeClasses[0][0] : '';
+      }
+      const allClasses = getSortedClasses(true);
+      if (!state.rm.selectedClassId || !state.classes[state.rm.selectedClassId]) {
+        state.rm.selectedClassId = allClasses[0] ? allClasses[0][0] : '';
+      }
+
+      subscribeAttDate(state.att.date);
+      if (state.att.classId) await ensureRoster(state.att.classId);
+      buildDraftFromCurrent();
+
+      if (state.role === 'admin') {
+        const [tSnap, bmSnap] = await Promise.all([
+          db.ref('settings/teachers').once('value'),
+          db.ref('backups_meta').orderByChild('createdAt').once('value')
+        ]);
+        state.teachers = tSnap.val() || {};
+        state.backupsMeta = bmSnap.val() || {};
+        subscribeOvDate(state.ov.date);
+      }
+    }
+
+    function subscribeAttDate(dateStr) {
+      if (dateAttRef && dateAttCallback) {
+        dateAttRef.off('value', dateAttCallback);
+      }
+      state.att.date = dateStr;
+      dateAttRef = db.ref(`attendance/${dateStr}`);
+      dateAttCallback = (snap) => {
+        state.att.dateRecords = snap.val() || {};
+        if (!state.att.dirty && state.view === 'attendance') {
+          buildDraftFromCurrent();
+        }
+        if (state.view === 'attendance') render();
+      };
+      dateAttRef.on('value', dateAttCallback, err => {
+        toast(`讀取 ${dateStr} 點名狀態失敗：${err.code || err.message}`, 'error');
+      });
+    }
+
+    function subscribeOvDate(dateStr) {
+      if (ovDateRef && ovDateCallback) {
+        ovDateRef.off('value', ovDateCallback);
+      }
+      state.ov.date = dateStr;
+      ovDateRef = db.ref(`attendance/${dateStr}`);
+      ovDateCallback = async (snap) => {
+        state.ov.dateRecords = snap.val() || {};
+        // 預載當天有點名的班級名冊以便顯示姓名
+        const cids = Object.keys(state.ov.dateRecords || {});
+        await Promise.all(cids.map(cid => ensureRoster(cid)));
+        if (state.view === 'admin' && state.adminTab === 'overview') render();
+      };
+      ovDateRef.on('value', ovDateCallback, err => {
+        toast(`讀取後台總覽失敗：${err.code || err.message}`, 'error');
+      });
+    }
+
+    async function ensureRoster(classId, force = false) {
+      if (!classId) return {};
+      if (!force && state.rosters[classId]) return state.rosters[classId];
+      try {
+        const snap = await db.ref(`rosters/${classId}`).once('value');
+        state.rosters[classId] = snap.val() || {};
+      } catch (err) {
+        console.error('Roster fetch error:', classId, err);
+        state.rosters[classId] = {};
+      }
+      return state.rosters[classId];
+    }
+
+    function buildDraftFromCurrent() {
+      const { classId, periodId, dateRecords } = state.att;
+      const existing = dateRecords && dateRecords[classId] && dateRecords[classId][periodId];
+      const defKey = getDefaultStatusKey();
+      const draft = {};
+      const activeStudents = getSortedStudents(classId, false);
+      activeStudents.forEach(([sid]) => {
+        if (existing && existing.records && existing.records[sid]) {
+          draft[sid] = existing.records[sid];
+        } else {
+          draft[sid] = defKey;
+        }
+      });
+      state.att.draftRecords = draft;
+      state.att.subject = existing ? (existing.subject || '') : '';
+      state.att.note = existing ? (existing.note || '') : '';
+      state.att.dirty = false;
+    }
+
+    // =========================================================================
+    // 6. Google 登入與登出
+    // =========================================================================
+    async function signInWithGoogle() {
+      const provider = new firebase.auth.GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: 'select_account' });
+      try {
+        await auth.signInWithPopup(provider);
+      } catch (err) {
+        console.warn('Popup sign-in error:', err);
+        if (err && (err.code === 'auth/popup-blocked' || err.code === 'auth/operation-not-supported-in-this-environment')) {
+          toast('彈出視窗被擋下，改採重新導向登入…', 'info');
+          try { await auth.signInWithRedirect(provider); } catch (e2) { toast(`登入失敗：${e2.message}`, 'error'); }
+        } else if (err && err.code !== 'auth/popup-closed-by-user' && err.code !== 'auth/cancelled-popup-request') {
+          toast(`登入失敗：${err.message || err.code}`, 'error');
+        }
+      }
+    }
+
+    async function signOut() {
+      if (state.att.dirty) {
+        const ok = await confirmModal('你有尚未儲存的點名變更，確定要登出嗎？', { title: '尚未儲存', confirmText: '確定登出', danger: true });
+        if (!ok) return;
+      }
+      await auth.signOut();
+    }
+
+    // =========================================================================
+    // 7. 渲染入口與共用外框
+    // =========================================================================
+    function render() {
+      const app = document.getElementById('app');
+      if (!app) return;
+
+      if (state.configError) {
+        app.innerHTML = renderConfigGuide();
+        return;
+      }
+      if (state.authLoading) {
+        app.innerHTML = `
+          <div class="flex-1 flex flex-col items-center justify-center p-8 gap-3 text-slate-500">
+            <div class="w-9 h-9 rounded-full border-4 border-indigo-200 border-t-indigo-600 animate-spin"></div>
+            <p class="text-sm font-medium">正在載入系統與驗證身分…</p>
+          </div>`;
+        return;
+      }
+      if (!state.user) {
+        app.innerHTML = renderLoginScreen();
+        bindLoginEvents();
+        return;
+      }
+      if (state.role === 'unverified' || state.role === 'denied' || state.role === 'disabled') {
+        app.innerHTML = renderBlockedScreen();
+        bindBlockedEvents();
+        return;
+      }
+
+      const content = state.view === 'admin' && state.role === 'admin'
+        ? renderAdminShell()
+        : renderAttendanceView();
+
+      app.innerHTML = renderTopNav() + `<main class="flex-1 w-full max-w-6xl mx-auto px-3 sm:px-5 py-4 ${state.view === 'attendance' ? 'pb-28' : 'pb-12'}">${content}</main>`;
+      updateConnBadge();
+      bindTopNavEvents();
+      if (state.view === 'admin' && state.role === 'admin') {
+        bindAdminEvents();
+      } else {
+        bindAttendanceEvents();
+      }
+    }
+
+    function renderConfigGuide() {
+      return `
+        <div class="min-h-screen flex items-center justify-center p-4 bg-slate-50">
+          <div class="bg-white border border-slate-200 rounded-2xl shadow-sm max-w-lg w-full p-6 space-y-4">
+            <div class="flex items-center gap-3 text-amber-600">
+              <div class="p-2.5 bg-amber-50 rounded-xl">${ICONS.alert}</div>
+              <h1 class="text-lg font-bold text-slate-900">尚未設定 Firebase 連線資訊</h1>
+            </div>
+            <p class="text-sm text-slate-600 leading-relaxed">
+              這份 <code class="px-1.5 py-0.5 bg-slate-100 rounded text-xs">index.html</code> 內建的是範例設定。請先在 Firebase Console 建立獨立的 <strong class="text-slate-800">register</strong> 專案，並完成以下步驟：
+            </p>
+            <ol class="text-sm text-slate-600 space-y-2 list-decimal list-inside leading-relaxed">
+              <li>啟用 <strong>Realtime Database</strong>（建議新加坡區域），匯入 <code class="px-1.5 py-0.5 bg-slate-100 rounded text-xs">database.rules.json</code>。</li>
+              <li>啟用 <strong>Authentication → Google</strong>，並將 GitHub Pages 網域加入 Authorized domains。</li>
+              <li>將 Web 應用程式取得的 <code class="px-1.5 py-0.5 bg-slate-100 rounded text-xs">firebaseConfig</code> 填入本檔 <code class="px-1.5 py-0.5 bg-slate-100 rounded text-xs">FALLBACK_FIREBASE_CONFIG</code>。</li>
+            </ol>
+            <div class="text-xs text-slate-500 pt-2 border-t border-slate-100">
+              完成後重新整理頁面即可開始使用。
+            </div>
+          </div>
+        </div>`;
+    }
+
+    function renderInAppBanner() {
+      const appName = detectInAppBrowser();
+      if (!appName) return '';
+      const rawUrl = window.location.href;
+      const lineExtUrl = rawUrl.includes('?') ? `${rawUrl}&openExternalBrowser=1` : `${rawUrl}?openExternalBrowser=1`;
+      return `
+        <div class="bg-amber-50 border border-amber-300 rounded-xl p-3.5 text-left space-y-2 text-amber-900">
+          <div class="flex items-start gap-2">
+            <span class="shrink-0 mt-0.5 text-amber-600">${ICONS.alert}</span>
+            <div class="text-xs sm:text-sm leading-relaxed">
+              <strong>偵測到您正在使用 ${esc(appName)} 內建瀏覽器</strong><br/>
+              Google 登入在此環境可能會被封鎖。請點擊右上角選單選擇「以預設瀏覽器開啟（Chrome / Safari）」。
+            </div>
+          </div>
+          <div class="flex flex-wrap gap-2 pl-7">
+            ${appName === 'LINE' ? `<a href="${esc(lineExtUrl)}" class="inline-flex items-center px-3 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-semibold hover:bg-amber-700">直接用外部瀏覽器開啟</a>` : ''}
+            <button type="button" id="btn-copy-url" class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-800 text-xs font-semibold hover:bg-amber-100">${ICONS.copy} 複製網址</button>
+          </div>
+        </div>`;
+    }
+
+    function renderLoginScreen() {
+      return `
+        <div class="min-h-screen flex items-center justify-center p-4 bg-gradient-to-br from-slate-50 via-indigo-50/40 to-slate-100">
+          <div class="w-full max-w-md space-y-4">
+            ${renderInAppBanner()}
+            <div class="bg-white border border-slate-200 rounded-2xl shadow-lg shadow-slate-200/60 p-7 sm:p-8 text-center space-y-6">
+              <div class="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-indigo-600 text-white shadow-md shadow-indigo-200">
+                ${ICONS.clipboard}
+              </div>
+              <div class="space-y-1.5">
+                <h1 class="text-2xl font-bold text-slate-900 tracking-tight">${esc(state.config.schoolName)}</h1>
+                <p class="text-sm text-slate-500">${esc(state.config.semester)} · 線上班級點名平台</p>
+              </div>
+              <div class="space-y-3 pt-1">
+                <button type="button" id="btn-google-login" class="w-full flex items-center justify-center gap-3 px-4 py-3 rounded-xl bg-white border-2 border-slate-200 hover:border-indigo-400 hover:bg-indigo-50/40 text-slate-800 font-semibold text-sm transition shadow-sm active:scale-[0.99]">
+                  <svg class="w-5 h-5" viewBox="0 0 24 24">
+                    <path fill="#4285F4" d="M23.49 12.27c0-.85-.08-1.68-.22-2.48H12v4.69h6.44a5.5 5.5 0 01-2.39 3.61v3h3.87c2.26-2.08 3.57-5.15 3.57-8.82z"/>
+                    <path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.93-2.91l-3.87-3c-1.07.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.95H1.28v3.1A12 12 0 0012 24z"/>
+                    <path fill="#FBBC05" d="M5.28 14.29a7.2 7.2 0 010-4.58v-3.1H1.28a12 12 0 000 10.78l4-3.1z"/>
+                    <path fill="#EA4335" d="M12 4.76c1.76 0 3.34.6 4.58 1.79l3.44-3.44C17.95 1.18 15.24 0 12 0A12 12 0 001.28 6.61l4 3.1C6.23 6.87 8.88 4.76 12 4.76z"/>
+                  </svg>
+                  使用 Google 帳號登入
+                </button>
+                <p class="text-xs text-slate-400 leading-relaxed">
+                  限經學校核准白名單之教師與管理員登入。<br/>學生名冊與點名資料全程受安全規則保護。
+                </p>
+              </div>
+            </div>
+            <p class="text-center text-[11px] text-slate-400">register v${APP_VERSION} · Powered by Firebase</p>
+          </div>
+        </div>`;
+    }
+
+    function bindLoginEvents() {
+      const loginBtn = document.getElementById('btn-google-login');
+      if (loginBtn) loginBtn.onclick = signInWithGoogle;
+      const copyUrlBtn = document.getElementById('btn-copy-url');
+      if (copyUrlBtn) copyUrlBtn.onclick = () => copyText(window.location.href);
+    }
+
+    function renderBlockedScreen() {
+      const email = state.user?.email || '';
+      const map = {
+        unverified: {
+          title: 'Email 尚未完成驗證',
+          desc: '請先至您的信箱完成 Google 帳號驗證後再重新登入。',
+          badge: 'bg-amber-100 text-amber-800'
+        },
+        disabled: {
+          title: '帳號點名權限已停用',
+          desc: '您的教師帳號目前處於停用狀態，無法讀取學生名冊或送出點名紀錄。如需恢復權限，請聯繫系統管理員。',
+          badge: 'bg-slate-200 text-slate-700'
+        },
+        denied: {
+          title: '尚未開通點名權限',
+          desc: '您的 Google 帳號尚未加入教師點名白名單，為保護學生個資，系統已阻擋所有資料讀取。請將下方 Email 提供給管理員協助開通。',
+          badge: 'bg-rose-100 text-rose-700'
+        }
+      };
+      const info = map[state.role] || map.denied;
+      return `
+        <div class="min-h-screen flex items-center justify-center p-4 bg-slate-50">
+          <div class="bg-white border border-slate-200 rounded-2xl shadow-sm max-w-md w-full p-7 text-center space-y-5">
+            <div class="inline-flex items-center justify-center w-12 h-12 rounded-2xl ${info.badge}">
+              ${ICONS.shield}
+            </div>
+            <div class="space-y-2">
+              <h1 class="text-xl font-bold text-slate-900">${esc(info.title)}</h1>
+              <p class="text-sm text-slate-600 leading-relaxed">${esc(info.desc)}</p>
+            </div>
+            <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 flex items-center justify-between gap-2">
+              <span class="text-xs sm:text-sm font-mono text-slate-800 break-all text-left">${esc(email)}</span>
+              <button type="button" id="btn-copy-email" class="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-xs font-medium text-slate-700">${ICONS.copy} 複製</button>
+            </div>
+            <div class="flex flex-col sm:flex-row gap-2 pt-1">
+              <button type="button" id="btn-recheck" class="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold">${ICONS.refresh} 重新檢查權限</button>
+              <button type="button" id="btn-logout-blocked" class="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-sm font-semibold">${ICONS.logout} 切換帳號 / 登出</button>
+            </div>
+          </div>
+        </div>`;
+    }
+
+    function bindBlockedEvents() {
+      document.getElementById('btn-copy-email').onclick = () => copyText(state.user?.email || '');
+      document.getElementById('btn-logout-blocked').onclick = signOut;
+      document.getElementById('btn-recheck').onclick = async () => {
+        if (state.user) {
+          state.authLoading = true;
+          render();
+          await checkPermissionAndLoad(state.user);
+        }
+      };
+    }
+
+    function renderTopNav() {
+      const displayName = (state.teacherProfile && state.teacherProfile.name) || state.user.displayName || state.user.email.split('@')[0];
+      const inApp = detectInAppBrowser();
+      return `
+        <header class="no-print sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200">
+          ${inApp ? `<div class="bg-amber-500 text-white text-xs text-center py-1 px-3 font-medium">提醒：${esc(inApp)} 內建瀏覽器易影響操作，建議改用 Chrome / Safari 開啟</div>` : ''}
+          <div class="max-w-6xl mx-auto px-3 sm:px-5 h-14 flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <div class="w-8 h-8 rounded-lg bg-indigo-600 text-white flex items-center justify-center shrink-0">${ICONS.clipboard}</div>
+              <div class="min-w-0">
+                <div class="flex items-center gap-2">
+                  <span class="font-bold text-slate-900 text-sm sm:text-base truncate">${esc(state.config.schoolName)}</span>
+                  <span id="conn-badge" class="hidden sm:inline-flex"></span>
+                </div>
+                <div class="text-[11px] text-slate-500 truncate hidden sm:block">${esc(state.config.semester)}</div>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              ${state.role === 'admin' ? `
+                <div class="flex bg-slate-100 p-0.5 rounded-lg border border-slate-200">
+                  <button type="button" data-nav="attendance" class="px-2.5 sm:px-3 py-1 rounded-md text-xs font-semibold transition ${state.view === 'attendance' ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-600 hover:text-slate-900'}">點名</button>
+                  <button type="button" data-nav="admin" class="px-2.5 sm:px-3 py-1 rounded-md text-xs font-semibold transition ${state.view === 'admin' ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-600 hover:text-slate-900'}">管理後台</button>
+                </div>
+              ` : ''}
+              <div class="hidden md:flex flex-col items-end leading-tight pl-1">
+                <span class="text-xs font-semibold text-slate-800">${esc(displayName)}</span>
+                <span class="text-[10px] text-slate-400">${state.role === 'admin' ? '系統管理員' : '核准教師'}</span>
+              </div>
+              <button type="button" id="btn-logout" title="登出 (${esc(state.user.email)})" class="p-2 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 transition">
+                ${ICONS.logout}
+              </button>
+            </div>
+          </div>
+        </header>`;
+    }
+
+    function bindTopNavEvents() {
+      document.getElementById('btn-logout').onclick = signOut;
+      document.querySelectorAll('[data-nav]').forEach(btn => {
+        btn.onclick = async () => {
+          const target = btn.getAttribute('data-nav');
+          if (target === state.view) return;
+          if (state.view === 'attendance' && state.att.dirty) {
+            const ok = await confirmModal('目前班級有尚未儲存的點名變更，確定要切換頁面嗎？', { confirmText: '捨棄變更並切換', danger: true });
+            if (!ok) return;
+            state.att.dirty = false;
+          }
+          state.view = target;
+          if (target === 'admin' && state.adminTab === 'overview' && state.ov.mode === 'daily') {
+            subscribeOvDate(state.ov.date);
+          }
+          render();
+        };
+      });
+    }
+
+    // =========================================================================
+    // 8. 前台：上課點名介面（手機大按鈕優先）
+    // =========================================================================
+    function renderAttendanceView() {
+      const periods = getSortedPeriods();
+      const activeClasses = getSortedClasses(false);
+      const statuses = getStatuses();
+      const statusMap = getStatusMap();
+      const { date, periodId, classId, dateRecords, draftRecords, subject, note, dirty, onlyAbnormal } = state.att;
+
+      // 依年級分組班級
+      const grouped = {};
+      activeClasses.forEach(([cid, c]) => {
+        const g = c.grade ? `${c.grade} 年級` : '其他班級';
+        if (!grouped[g]) grouped[g] = [];
+        grouped[g].push([cid, c]);
+      });
+
+      const currentSaved = (dateRecords && dateRecords[classId] && dateRecords[classId][periodId]) || null;
+      const students = getSortedStudents(classId, false);
+      const allRosterCount = Object.keys(state.rosters[classId] || {}).length;
+      const inactiveCount = Math.max(0, allRosterCount - students.length);
+
+      // 統計目前 draft
+      const counts = {};
+      statuses.forEach(s => { counts[s.key] = 0; });
+      let abnormalCount = 0;
+      students.forEach(([sid]) => {
+        const stKey = draftRecords[sid] || getDefaultStatusKey();
+        counts[stKey] = (counts[stKey] || 0) + 1;
+        if (statusMap[stKey]?.isAbnormal) abnormalCount++;
+      });
+
+      const visibleStudents = onlyAbnormal
+        ? students.filter(([sid]) => statusMap[draftRecords[sid] || getDefaultStatusKey()]?.isAbnormal)
+        : students;
+
+      // 當節已點名班級數
+      const takenCountForPeriod = activeClasses.filter(([cid]) => Boolean(dateRecords?.[cid]?.[periodId])).length;
+
+      return `
+        <div class="space-y-4">
+          <!-- 日期 / 節次 / 班級 選擇區 -->
+          <section class="bg-white border border-slate-200 rounded-2xl shadow-sm p-3.5 sm:p-4 space-y-3">
+            <div class="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+              <!-- 日期 -->
+              <div class="sm:col-span-5 flex items-center gap-1.5">
+                <button type="button" id="att-prev-day" class="p-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-600 shrink-0" title="前一天">${ICONS.chevronL}</button>
+                <div class="relative flex-1">
+                  <input type="date" id="att-date" value="${esc(date)}" class="w-full h-10 px-3 rounded-xl border border-slate-300 text-sm font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500 tabular-nums" />
+                </div>
+                <button type="button" id="att-next-day" class="p-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-600 shrink-0" title="後一天">${ICONS.chevronR}</button>
+                <button type="button" id="att-today" class="px-2.5 h-10 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 shrink-0">今天</button>
+              </div>
+              <!-- 節次下拉 -->
+              <div class="sm:col-span-3">
+                <select id="att-period" class="w-full h-10 px-3 rounded-xl border border-slate-300 text-sm font-semibold text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                  ${periods.map(p => `<option value="${esc(p.id)}" ${p.id === periodId ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}
+                </select>
+              </div>
+              <!-- 班級下拉 -->
+              <div class="sm:col-span-4">
+                <select id="att-class" class="w-full h-10 px-3 rounded-xl border border-slate-300 text-sm font-semibold text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                  ${activeClasses.length === 0 ? `<option value="">尚未建立班級</option>` : activeClasses.map(([cid, c]) => {
+                    const taken = Boolean(dateRecords?.[cid]?.[periodId]);
+                    return `<option value="${esc(cid)}" ${cid === classId ? 'selected' : ''}>${esc(c.name)} ${taken ? '（已點）' : '（未點）'}</option>`;
+                  }).join('')}
+                </select>
+              </div>
+            </div>
+
+            <!-- 快捷班級按鈕列 -->
+            ${activeClasses.length > 0 ? `
+              <div class="pt-1 border-t border-slate-100 space-y-2">
+                <div class="flex items-center justify-between text-[11px] text-slate-500">
+                  <span>週${esc(getWeekdayTW(date))} · ${esc(getCurrentPeriodName(periodId))} 已點名 <strong class="text-slate-800 tabular-nums">${takenCountForPeriod} / ${activeClasses.length}</strong> 班</span>
+                  <span class="flex items-center gap-2"><span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-emerald-500"></span>已點</span><span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-slate-300"></span>未點</span></span>
+                </div>
+                <div class="flex gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                  ${activeClasses.map(([cid, c]) => {
+                    const taken = Boolean(dateRecords?.[cid]?.[periodId]);
+                    const isCur = cid === classId;
+                    const clsStyle = isCur
+                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
+                      : taken
+                        ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50';
+                    return `<button type="button" data-pick-class="${esc(cid)}" class="shrink-0 px-3 py-1.5 rounded-lg border text-xs font-semibold transition flex items-center gap-1 ${clsStyle}">
+                      <span class="w-1.5 h-1.5 rounded-full ${isCur ? 'bg-white' : taken ? 'bg-emerald-500' : 'bg-slate-300'}"></span>
+                      ${esc(c.name)}
+                    </button>`;
+                  }).join('')}
+                </div>
+              </div>
+            ` : ''}
+          </section>
+
+          ${activeClasses.length === 0 ? `
+            <div class="bg-white border border-dashed border-slate-300 rounded-2xl p-10 text-center space-y-3">
+              <p class="text-slate-700 font-semibold">尚未建立任何班級資料</p>
+              <p class="text-sm text-slate-500">${state.role === 'admin' ? '請前往管理後台的「班級與名冊」新增或批次匯入全校名單，或至「系統設定」載入示範資料。' : '請通知系統管理員協助匯入班級與學生名冊。'}</p>
+              ${state.role === 'admin' ? `<button type="button" id="btn-go-rosters" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700">${ICONS.plus} 前往班級與名冊</button>` : ''}
+            </div>
+          ` : `
+            <!-- 目前班級狀態與科目/備註 -->
+            <section class="bg-white border border-slate-200 rounded-2xl shadow-sm p-3.5 sm:p-4 space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2 flex-wrap">
+                  <h2 class="text-lg font-bold text-slate-900">${esc(getClassName(classId))} · ${esc(getCurrentPeriodName(periodId))}</h2>
+                  ${currentSaved
+                    ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">${ICONS.check} 已點名</span>`
+                    : `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-600">尚未點名</span>`}
+                  ${dirty ? `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">有未儲存變更</span>` : ''}
+                </div>
+                <div class="flex items-center gap-1.5">
+                  <button type="button" id="att-refresh-roster" class="p-1.5 rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50" title="重新整理名冊">${ICONS.refresh}</button>
+                  <button type="button" id="att-all-present" class="px-2.5 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-semibold">全員出席</button>
+                  <button type="button" id="att-toggle-abnormal" class="px-2.5 py-1.5 rounded-lg border text-xs font-semibold ${onlyAbnormal ? 'bg-amber-500 text-white border-amber-500' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'}">
+                    ${onlyAbnormal ? '顯示全部' : `僅看異常 (${abnormalCount})`}
+                  </button>
+                </div>
+              </div>
+
+              ${currentSaved ? `
+                <div class="text-xs text-slate-500 bg-slate-50 border border-slate-100 rounded-lg px-3 py-1.5 flex flex-wrap gap-x-4 gap-y-0.5">
+                  <span>最後點名：<strong class="text-slate-700">${esc(currentSaved.takenBy || currentSaved.takenByEmail)}</strong></span>
+                  <span class="tabular-nums">更新時間：${esc(formatDateTimeTW(currentSaved.updatedAt))}</span>
+                </div>
+              ` : ''}
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <input type="text" id="att-subject" value="${esc(subject)}" placeholder="科目（選填，如：國文、數學）" maxlength="30" class="h-9 px-3 rounded-lg border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                <input type="text" id="att-note" value="${esc(note)}" placeholder="課堂備註（選填，如：第 3 節體育課室外集合）" maxlength="120" class="h-9 px-3 rounded-lg border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+              </div>
+
+              <!-- 狀態統計條 -->
+              <div class="flex flex-wrap gap-1.5 text-xs pt-0.5">
+                <span class="px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 font-semibold tabular-nums">在籍 ${students.length} 人</span>
+                ${statuses.map(s => {
+                  const c = counts[s.key] || 0;
+                  const st = STATUS_COLORS[s.color] || STATUS_COLORS.slate;
+                  return `<span class="px-2.5 py-1 rounded-full border font-semibold tabular-nums ${c > 0 ? st.badge : 'bg-white text-slate-400 border-slate-200'}">${esc(s.label)} ${c}</span>`;
+                }).join('')}
+                ${inactiveCount > 0 ? `<span class="px-2 py-1 text-slate-400">（另有轉出/非在籍 ${inactiveCount} 人）</span>` : ''}
+              </div>
+            </section>
+
+            <!-- 學生名單列表（一鍵直選狀態） -->
+            ${state.att.loadingRoster ? `
+              <div class="bg-white border border-slate-200 rounded-2xl p-8 text-center text-sm text-slate-500">載入學生名冊中…</div>
+            ` : students.length === 0 ? `
+              <div class="bg-white border border-dashed border-slate-300 rounded-2xl p-8 text-center space-y-2">
+                <p class="text-sm font-semibold text-slate-700">${esc(getClassName(classId))} 尚未匯入在籍學生</p>
+                ${state.role === 'admin' ? `<button type="button" id="btn-go-rosters-empty" class="mt-1 inline-flex items-center gap-1 px-3.5 py-2 rounded-lg bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700">${ICONS.plus} 前往匯入名冊</button>` : ''}
+              </div>
+            ` : visibleStudents.length === 0 ? `
+              <div class="bg-emerald-50 border border-emerald-200 rounded-2xl p-8 text-center text-emerald-800 text-sm font-medium">
+                目前全員出席，無任何異常紀錄 🎉
+              </div>
+            ` : `
+              <div class="space-y-2">
+                ${visibleStudents.map(([sid, s]) => {
+                  const curKey = draftRecords[sid] || getDefaultStatusKey();
+                  const curStatus = statusMap[curKey] || statuses[0];
+                  const rowColor = (STATUS_COLORS[curStatus.color] || STATUS_COLORS.slate).row;
+                  const seatDisplay = s.seat != null && s.seat !== '' ? String(s.seat).padStart(2, '0') : '—';
+                  return `
+                    <div class="border rounded-xl p-2.5 sm:px-3.5 sm:py-2.5 transition flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${rowColor}">
+                      <div class="flex items-center gap-2.5 min-w-0">
+                        <span class="w-8 h-8 rounded-lg bg-slate-900/5 text-slate-800 font-bold text-sm flex items-center justify-center shrink-0 tabular-nums">${esc(seatDisplay)}</span>
+                        <div class="min-w-0 flex items-baseline gap-2 flex-wrap">
+                          <span class="font-bold text-slate-900 text-base">${esc(s.name)}</span>
+                          ${s.studentNo ? `<span class="text-[11px] text-slate-400 font-mono">${esc(s.studentNo)}</span>` : ''}
+                          ${s.note ? `<span class="text-[11px] text-slate-500 bg-white/70 px-1.5 py-0.5 rounded border border-slate-200">${esc(s.note)}</span>` : ''}
+                        </div>
+                      </div>
+                      <div class="flex gap-1 sm:shrink-0">
+                        ${statuses.map(st => {
+                          const active = st.key === curKey;
+                          const pal = STATUS_COLORS[st.color] || STATUS_COLORS.slate;
+                          return `<button type="button" data-stu="${esc(sid)}" data-st="${esc(st.key)}" class="flex-1 sm:flex-none sm:w-11 h-9 rounded-lg border text-xs sm:text-[13px] font-bold transition active:scale-95 ${active ? pal.active : pal.idle}" title="${esc(st.label)}">
+                            ${esc(st.short || st.label.slice(0, 1))}
+                          </button>`;
+                        }).join('')}
+                      </div>
+                    </div>`;
+                }).join('')}
+              </div>
+            `}
+
+            <!-- 底部固定儲存列 -->
+            ${students.length > 0 ? `
+              <div class="no-print fixed bottom-0 inset-x-0 z-20 bg-white/95 backdrop-blur border-t border-slate-200 shadow-[0_-4px_16px_rgba(15,23,42,0.06)] safe-pb pt-2.5 px-3 sm:px-5">
+                <div class="max-w-6xl mx-auto flex items-center justify-between gap-3">
+                  <div class="text-xs sm:text-sm leading-tight">
+                    <div class="font-bold text-slate-900 tabular-nums">
+                      應到 ${students.length} · <span class="text-emerald-700">出席 ${counts[getDefaultStatusKey()] || 0}</span> · <span class="${abnormalCount > 0 ? 'text-rose-600' : 'text-slate-400'}">異常 ${abnormalCount}</span>
+                    </div>
+                    <div class="text-[11px] ${dirty ? 'text-amber-600 font-semibold' : 'text-slate-400'}">
+                      ${dirty ? '請點擊右側按鈕儲存點名紀錄' : currentSaved ? '內容與雲端紀錄一致' : '尚未送出此節點名'}
+                    </div>
+                  </div>
+                  <button type="button" id="att-save" ${state.att.saving ? 'disabled' : ''} class="px-5 sm:px-6 h-11 rounded-xl text-white font-bold text-sm shadow-sm transition active:scale-[0.98] flex items-center gap-2 shrink-0 ${dirty || !currentSaved ? 'bg-indigo-600 hover:bg-indigo-700' : 'bg-emerald-600 hover:bg-emerald-700'} disabled:opacity-60">
+                    ${ICONS.check}
+                    ${state.att.saving ? '儲存中…' : currentSaved ? (dirty ? '更新點名' : '重新儲存') : '送出點名'}
+                  </button>
+                </div>
+              </div>
+            ` : ''}
+          `}
+        </div>`;
+    }
+
+    function bindAttendanceEvents() {
+      const goRosters = document.getElementById('btn-go-rosters') || document.getElementById('btn-go-rosters-empty');
+      if (goRosters) {
+        goRosters.onclick = () => {
+          state.view = 'admin';
+          state.adminTab = 'rosters';
+          if (state.att.classId) state.rm.selectedClassId = state.att.classId;
+          render();
+        };
+      }
+
+      const confirmDiscard = async () => {
+        if (!state.att.dirty) return true;
+        return confirmModal('目前班級有尚未儲存的點名變更，確定要切換嗎？', { confirmText: '捨棄變更', danger: true });
+      };
+
+      const changeDate = async (newDate) => {
+        if (!newDate || newDate === state.att.date) return;
+        if (!(await confirmDiscard())) { render(); return; }
+        state.att.dirty = false;
+        subscribeAttDate(newDate);
+        render();
+      };
+
+      const dateInput = document.getElementById('att-date');
+      if (dateInput) dateInput.onchange = () => changeDate(dateInput.value);
+      const prevBtn = document.getElementById('att-prev-day');
+      if (prevBtn) prevBtn.onclick = () => changeDate(shiftDateStr(state.att.date, -1));
+      const nextBtn = document.getElementById('att-next-day');
+      if (nextBtn) nextBtn.onclick = () => changeDate(shiftDateStr(state.att.date, 1));
+      const todayBtn = document.getElementById('att-today');
+      if (todayBtn) todayBtn.onclick = () => changeDate(getTodayTW());
+
+      const periodSel = document.getElementById('att-period');
+      if (periodSel) {
+        periodSel.onchange = async () => {
+          if (!(await confirmDiscard())) { render(); return; }
+          state.att.periodId = periodSel.value;
+          buildDraftFromCurrent();
+          render();
+        };
+      }
+
+      const switchClass = async (cid) => {
+        if (!cid || cid === state.att.classId) return;
+        if (!(await confirmDiscard())) { render(); return; }
+        state.att.classId = cid;
+        state.att.loadingRoster = true;
+        state.att.onlyAbnormal = false;
+        render();
+        await ensureRoster(cid);
+        state.att.loadingRoster = false;
+        buildDraftFromCurrent();
+        render();
+      };
+
+      const classSel = document.getElementById('att-class');
+      if (classSel) classSel.onchange = () => switchClass(classSel.value);
+      document.querySelectorAll('[data-pick-class]').forEach(btn => {
+        btn.onclick = () => switchClass(btn.getAttribute('data-pick-class'));
+      });
+
+      const refreshRosterBtn = document.getElementById('att-refresh-roster');
+      if (refreshRosterBtn) {
+        refreshRosterBtn.onclick = async () => {
+          if (state.att.dirty && !(await confirmModal('重新載入名冊會重置目前未儲存的點選，是否繼續？', { confirmText: '重新載入' }))) return;
+          state.att.loadingRoster = true;
+          render();
+          await ensureRoster(state.att.classId, true);
+          state.att.loadingRoster = false;
+          buildDraftFromCurrent();
+          render();
+          toast('名冊已更新', 'success');
+        };
+      }
+
+      const allPresentBtn = document.getElementById('att-all-present');
+      if (allPresentBtn) {
+        allPresentBtn.onclick = () => {
+          const defKey = getDefaultStatusKey();
+          getSortedStudents(state.att.classId, false).forEach(([sid]) => {
+            state.att.draftRecords[sid] = defKey;
+          });
+          state.att.dirty = true;
+          render();
+        };
+      }
+
+      const toggleAbnBtn = document.getElementById('att-toggle-abnormal');
+      if (toggleAbnBtn) {
+        toggleAbnBtn.onclick = () => {
+          state.att.onlyAbnormal = !state.att.onlyAbnormal;
+          render();
+        };
+      }
+
+      const subjInput = document.getElementById('att-subject');
+      if (subjInput) subjInput.oninput = () => { state.att.subject = subjInput.value; state.att.dirty = true; };
+      const noteInput = document.getElementById('att-note');
+      if (noteInput) noteInput.oninput = () => { state.att.note = noteInput.value; state.att.dirty = true; };
+
+      document.querySelectorAll('[data-stu][data-st]').forEach(btn => {
+        btn.onclick = () => {
+          const sid = btn.getAttribute('data-stu');
+          const stKey = btn.getAttribute('data-st');
+          state.att.draftRecords[sid] = stKey;
+          state.att.dirty = true;
+          render();
+        };
+      });
+
+      const saveBtn = document.getElementById('att-save');
+      if (saveBtn) saveBtn.onclick = saveCurrentAttendance;
+    }
+
+    async function saveCurrentAttendance() {
+      const { date, classId, periodId, draftRecords, subject, note } = state.att;
+      if (!date || !classId || !periodId) return;
+      const students = getSortedStudents(classId, false);
+      if (students.length === 0) {
+        toast('此班級目前無在籍學生，無法送出點名', 'warn');
+        return;
+      }
+
+      const defKey = getDefaultStatusKey();
+      const records = {};
+      const summary = { total: students.length };
+      getStatuses().forEach(s => { summary[s.key] = 0; });
+      students.forEach(([sid]) => {
+        const k = draftRecords[sid] || defKey;
+        records[sid] = k;
+        summary[k] = (summary[k] || 0) + 1;
+      });
+
+      const takenBy = (state.teacherProfile && state.teacherProfile.name) || state.user.displayName || state.user.email.split('@')[0];
+      const payload = {
+        takenBy,
+        takenByEmail: state.user.email.toLowerCase(),
+        takenByUid: state.user.uid,
+        updatedAt: firebase.database.ServerValue.TIMESTAMP,
+        subject: subject.trim(),
+        note: note.trim(),
+        summary,
+        records
+      };
+
+      state.att.saving = true;
+      render();
+      try {
+        await db.ref(`attendance/${date}/${classId}/${periodId}`).set(payload);
+        state.att.dirty = false;
+        toast(`已儲存 ${getClassName(classId)} · ${getCurrentPeriodName(periodId)} 點名紀錄`, 'success');
+      } catch (err) {
+        console.error(err);
+        toast(`儲存失敗：${err.message || err.code}`, 'error');
+      } finally {
+        state.att.saving = false;
+        render();
+      }
+    }
+
+    // =========================================================================
+    // 9. 管理後台：外框與分頁
+    // =========================================================================
+    function renderAdminShell() {
+      const tabs = [
+        { id: 'overview', label: '總覽與缺曠查詢' },
+        { id: 'rosters', label: '班級與名冊' },
+        { id: 'teachers', label: '教師白名單' },
+        { id: 'settings', label: '系統設定' },
+        { id: 'backups', label: 'JSON 備份與還原' }
+      ];
+      let body = '';
+      if (state.adminTab === 'overview') body = renderOverviewTab();
+      else if (state.adminTab === 'rosters') body = renderRostersTab();
+      else if (state.adminTab === 'teachers') body = renderTeachersTab();
+      else if (state.adminTab === 'settings') body = renderSettingsTab();
+      else if (state.adminTab === 'backups') body = renderBackupsTab();
+
+      return `
+        <div class="space-y-4">
+          <div class="no-print flex gap-1.5 overflow-x-auto no-scrollbar pb-1 border-b border-slate-200">
+            ${tabs.map(t => `
+              <button type="button" data-admin-tab="${t.id}" class="shrink-0 px-3.5 py-2 rounded-t-xl text-xs sm:text-sm font-semibold border-b-2 transition ${state.adminTab === t.id ? 'border-indigo-600 text-indigo-700 bg-indigo-50/50' : 'border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-100/70'}">
+                ${esc(t.label)}
+              </button>
+            `).join('')}
+          </div>
+          ${body}
+        </div>`;
+    }
+
+    function bindAdminEvents() {
+      document.querySelectorAll('[data-admin-tab]').forEach(btn => {
+        btn.onclick = () => {
+          state.adminTab = btn.getAttribute('data-admin-tab');
+          if (state.adminTab === 'overview' && state.ov.mode === 'daily') subscribeOvDate(state.ov.date);
+          if (state.adminTab === 'rosters' && state.rm.selectedClassId) ensureRoster(state.rm.selectedClassId).then(render);
+          render();
+        };
+      });
+      if (state.adminTab === 'overview') bindOverviewEvents();
+      else if (state.adminTab === 'rosters') bindRostersEvents();
+      else if (state.adminTab === 'teachers') bindTeachersEvents();
+      else if (state.adminTab === 'settings') bindSettingsEvents();
+      else if (state.adminTab === 'backups') bindBackupsEvents();
+    }
+
+    // -------------------------------------------------------------------------
+    // 9A. 總覽與缺曠查詢
+    // -------------------------------------------------------------------------
+    function renderOverviewTab() {
+      const periods = getSortedPeriods();
+      const activeClasses = getSortedClasses(false);
+      const statuses = getStatuses();
+      const statusMap = getStatusMap();
+
+      if (state.ov.mode === 'range') return renderOverviewRange(activeClasses, statuses, statusMap);
+
+      const { date, dateRecords = {}, periodFilter, classFilter, statusFilter, search } = state.ov;
+      const totalSlots = activeClasses.length * periods.length;
+      let takenSlots = 0;
+      const abnormalRows = [];
+
+      activeClasses.forEach(([cid, c]) => {
+        periods.forEach(p => {
+          const rec = dateRecords[cid]?.[p.id];
+          if (!rec) return;
+          takenSlots++;
+          const roster = state.rosters[cid] || {};
+          Object.entries(rec.records || {}).forEach(([sid, stKey]) => {
+            const st = statusMap[stKey];
+            if (!st || !st.isAbnormal) return;
+            const stu = roster[sid] || { seat: '?', name: `(已移除) ${sid}` };
+            abnormalRows.push({
+              date, classId: cid, className: c.name, periodId: p.id, periodName: p.name,
+              seat: stu.seat, studentName: stu.name, studentNo: stu.studentNo || '',
+              statusKey: stKey, statusLabel: st.label, statusColor: st.color,
+              subject: rec.subject || '', note: rec.note || '',
+              takenBy: rec.takenBy || rec.takenByEmail || ''
+            });
+          });
+        });
+      });
+
+      const pct = totalSlots ? Math.round((takenSlots / totalSlots) * 100) : 0;
+      const q = search.trim().toLowerCase();
+      const filteredAbn = abnormalRows.filter(r => {
+        if (periodFilter !== 'all' && r.periodId !== periodFilter) return false;
+        if (classFilter !== 'all' && r.classId !== classFilter) return false;
+        if (statusFilter !== 'all' && r.statusKey !== statusFilter) return false;
+        if (q) {
+          const hay = `${r.className} ${r.studentName} ${r.studentNo} ${r.subject} ${r.note} ${r.takenBy}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      }).sort((a, b) => a.className.localeCompare(b.className, 'zh-Hant', { numeric: true }) || (Number(a.seat) || 0) - (Number(b.seat) || 0));
+
+      return `
+        <div class="space-y-4">
+          <!-- 切換單日 / 區間 -->
+          <div class="no-print flex flex-wrap items-center justify-between gap-2">
+            <div class="inline-flex bg-slate-100 p-0.5 rounded-lg border border-slate-200">
+              <button type="button" data-ov-mode="daily" class="px-3 py-1.5 rounded-md text-xs font-semibold bg-white text-indigo-700 shadow-sm">單日總覽</button>
+              <button type="button" data-ov-mode="range" class="px-3 py-1.5 rounded-md text-xs font-semibold text-slate-600 hover:text-slate-900">多日區間統計</button>
+            </div>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <button type="button" id="ov-prev" class="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50">${ICONS.chevronL}</button>
+              <input type="date" id="ov-date" value="${esc(date)}" class="h-9 px-2.5 rounded-lg border border-slate-300 bg-white text-sm font-semibold tabular-nums" />
+              <button type="button" id="ov-next" class="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50">${ICONS.chevronR}</button>
+              <button type="button" id="ov-today" class="h-9 px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold">今天</button>
+              <button type="button" id="ov-export-abn" class="h-9 inline-flex items-center gap-1 px-3 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-xs font-semibold">${ICONS.download} 匯出異常 CSV</button>
+              <button type="button" id="ov-export-full" class="h-9 inline-flex items-center gap-1 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold">${ICONS.download} 完整 CSV</button>
+              <button type="button" id="ov-print" class="h-9 inline-flex items-center gap-1 px-3 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-xs font-semibold">${ICONS.print} 列印</button>
+            </div>
+          </div>
+
+          <div class="hidden print:block text-center pb-2 border-b border-slate-300">
+            <h1 class="text-lg font-bold">${esc(state.config.schoolName)} — 每日點名與缺曠報表</h1>
+            <p class="text-xs text-slate-600">${esc(date)}（週${esc(getWeekdayTW(date))}） · 產出時間 ${esc(formatDateTimeTW(Date.now()))}</p>
+          </div>
+
+          <!-- KPI Cards -->
+          <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+            <div class="bg-white border border-slate-200 rounded-xl p-3.5">
+              <div class="text-xs text-slate-500">應點節次（班 × 節）</div>
+              <div class="text-2xl font-bold text-slate-900 mt-1 tabular-nums">${totalSlots}</div>
+            </div>
+            <div class="bg-white border border-slate-200 rounded-xl p-3.5">
+              <div class="text-xs text-slate-500">已點節次 / 完成率</div>
+              <div class="text-2xl font-bold text-emerald-700 mt-1 tabular-nums">${takenSlots} <span class="text-sm font-semibold text-slate-500">(${pct}%)</span></div>
+            </div>
+            <div class="bg-white border border-slate-200 rounded-xl p-3.5">
+              <div class="text-xs text-slate-500">未點節次</div>
+              <div class="text-2xl font-bold ${totalSlots - takenSlots > 0 ? 'text-amber-600' : 'text-slate-400'} mt-1 tabular-nums">${totalSlots - takenSlots}</div>
+            </div>
+            <div class="bg-white border border-slate-200 rounded-xl p-3.5">
+              <div class="text-xs text-slate-500">當日異常人次</div>
+              <div class="text-2xl font-bold ${abnormalRows.length > 0 ? 'text-rose-600' : 'text-slate-400'} mt-1 tabular-nums">${abnormalRows.length}</div>
+            </div>
+          </div>
+
+          <!-- 班級 × 節次 點名矩陣 -->
+          <section class="print-card bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
+            <div class="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
+              <h3 class="font-bold text-slate-900 text-sm">各班點名完成狀態（${esc(date)} 週${esc(getWeekdayTW(date))}）</h3>
+              <span class="no-print text-[11px] text-slate-400">點擊格子可檢視明細 / 補點 / 刪除</span>
+            </div>
+            ${activeClasses.length === 0 ? `<div class="p-6 text-center text-sm text-slate-500">尚無班級資料</div>` : `
+              <div class="overflow-x-auto">
+                <table class="w-full text-xs border-collapse">
+                  <thead>
+                    <tr class="bg-slate-50 text-slate-600">
+                      <th class="sticky left-0 bg-slate-50 z-10 px-3 py-2 text-left font-semibold border-b border-r border-slate-200 min-w-[72px]">班級</th>
+                      ${periods.map(p => `<th class="px-2 py-2 text-center font-semibold border-b border-slate-200 whitespace-nowrap">${esc(p.name)}</th>`).join('')}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${activeClasses.map(([cid, c]) => `
+                      <tr class="hover:bg-slate-50/70">
+                        <td class="sticky left-0 bg-white z-10 px-3 py-2 font-bold text-slate-800 border-b border-r border-slate-100 whitespace-nowrap">${esc(c.name)}</td>
+                        ${periods.map(p => {
+                          const rec = dateRecords[cid]?.[p.id];
+                          if (!rec) {
+                            return `<td class="px-1.5 py-1.5 text-center border-b border-slate-100">
+                              <button type="button" data-ov-cell="${esc(cid)}|${esc(p.id)}" class="w-full min-w-[54px] py-1 rounded-md text-[11px] font-medium text-slate-400 bg-slate-50 hover:bg-indigo-50 hover:text-indigo-700 border border-dashed border-slate-200 transition">未點</button>
+                            </td>`;
+                          }
+                          let abn = 0;
+                          Object.values(rec.records || {}).forEach(sk => { if (statusMap[sk]?.isAbnormal) abn++; });
+                          return `<td class="px-1.5 py-1.5 text-center border-b border-slate-100">
+                            <button type="button" data-ov-cell="${esc(cid)}|${esc(p.id)}" class="w-full min-w-[54px] py-1 rounded-md text-[11px] font-bold transition ${abn > 0 ? 'bg-amber-100 text-amber-800 border border-amber-200 hover:bg-amber-200' : 'bg-emerald-100 text-emerald-800 border border-emerald-200 hover:bg-emerald-200'}" title="點名者：${esc(rec.takenBy || rec.takenByEmail)}">
+                              ${abn > 0 ? `✓ 異${abn}` : '✓ 全到'}
+                            </button>
+                          </td>`;
+                        }).join('')}
+                      </tr>
+                    `).join('')}
+                  </tbody>
+                </table>
+              </div>
+            `}
+          </section>
+
+          <!-- 異常學生明細 -->
+          <section class="print-card bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
+            <div class="px-4 py-3 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+              <h3 class="font-bold text-slate-900 text-sm">異常學生明細（${filteredAbn.length} 筆）</h3>
+              <div class="no-print flex flex-wrap gap-1.5">
+                <select id="ov-f-period" class="h-8 px-2 rounded-lg border border-slate-200 text-xs">
+                  <option value="all">全部節次</option>
+                  ${periods.map(p => `<option value="${esc(p.id)}" ${periodFilter === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}
+                </select>
+                <select id="ov-f-class" class="h-8 px-2 rounded-lg border border-slate-200 text-xs">
+                  <option value="all">全部班級</option>
+                  ${activeClasses.map(([cid, c]) => `<option value="${esc(cid)}" ${classFilter === cid ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
+                </select>
+                <select id="ov-f-status" class="h-8 px-2 rounded-lg border border-slate-200 text-xs">
+                  <option value="all">全部異常狀態</option>
+                  ${statuses.filter(s => s.isAbnormal).map(s => `<option value="${esc(s.key)}" ${statusFilter === s.key ? 'selected' : ''}>${esc(s.label)}</option>`).join('')}
+                </select>
+                <input type="text" id="ov-search" value="${esc(search)}" placeholder="搜尋姓名/科目/教師" class="h-8 px-2.5 rounded-lg border border-slate-200 text-xs w-36 sm:w-44" />
+              </div>
+            </div>
+            ${filteredAbn.length === 0 ? `
+              <div class="p-8 text-center text-sm text-slate-400">無符合條件的異常紀錄</div>
+            ` : `
+              <div class="overflow-x-auto">
+                <table class="w-full text-xs sm:text-sm border-collapse">
+                  <thead class="bg-slate-50 text-slate-600">
+                    <tr>
+                      <th class="px-3 py-2 text-left font-semibold border-b border-slate-200">班級</th>
+                      <th class="px-3 py-2 text-left font-semibold border-b border-slate-200">座號</th>
+                      <th class="px-3 py-2 text-left font-semibold border-b border-slate-200">姓名</th>
+                      <th class="px-3 py-2 text-left font-semibold border-b border-slate-200">節次</th>
+                      <th class="px-3 py-2 text-left font-semibold border-b border-slate-200">狀態</th>
+                      <th class="px-3 py-2 text-left font-semibold border-b border-slate-200">科目</th>
+                      <th class="px-3 py-2 text-left font-semibold border-b border-slate-200">點名教師</th>
+                      <th class="px-3 py-2 text-left font-semibold border-b border-slate-200">課堂備註</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-slate-100">
+                    ${filteredAbn.map(r => {
+                      const pal = STATUS_COLORS[r.statusColor] || STATUS_COLORS.slate;
+                      return `
+                        <tr class="hover:bg-slate-50">
+                          <td class="px-3 py-2 font-semibold text-slate-800 whitespace-nowrap">${esc(r.className)}</td>
+                          <td class="px-3 py-2 tabular-nums text-slate-600">${esc(r.seat)}</td>
+                          <td class="px-3 py-2 font-semibold text-slate-900 whitespace-nowrap">${esc(r.studentName)}</td>
+                          <td class="px-3 py-2 whitespace-nowrap text-slate-600">${esc(r.periodName)}</td>
+                          <td class="px-3 py-2 whitespace-nowrap"><span class="px-2 py-0.5 rounded-full text-xs font-semibold border ${pal.badge}">${esc(r.statusLabel)}</span></td>
+                          <td class="px-3 py-2 text-slate-600">${esc(r.subject || '—')}</td>
+                          <td class="px-3 py-2 text-slate-600 whitespace-nowrap">${esc(r.takenBy)}</td>
+                          <td class="px-3 py-2 text-slate-500 max-w-[200px] truncate" title="${esc(r.note)}">${esc(r.note || '')}</td>
+                        </tr>`;
+                    }).join('')}
+                  </tbody>
+                </table>
+              </div>
+            `}
+          </section>
+        </div>`;
+    }
+
+    function renderOverviewRange(activeClasses, statuses, statusMap) {
+      const abnStatuses = statuses.filter(s => s.isAbnormal);
+      const { rangeStart, rangeEnd, rangeData, rangeLoading } = state.ov;
+
+      const aggList = [];
+      let totalDates = 0;
+      let totalPeriods = 0;
+      if (rangeData) {
+        const stuMap = {};
+        const dates = Object.keys(rangeData).sort();
+        totalDates = dates.length;
+        dates.forEach(d => {
+          const day = rangeData[d] || {};
+          Object.entries(day).forEach(([cid, periodsObj]) => {
+            const roster = state.rosters[cid] || {};
+            const cname = getClassName(cid);
+            Object.entries(periodsObj || {}).forEach(([pid, rec]) => {
+              totalPeriods++;
+              Object.entries(rec.records || {}).forEach(([sid, sk]) => {
+                const st = statusMap[sk];
+                if (!st || !st.isAbnormal) return;
+                const key = `${cid}::${sid}`;
+                if (!stuMap[key]) {
+                  const stu = roster[sid] || { seat: '?', name: `(已移除) ${sid}`, studentNo: '' };
+                  stuMap[key] = { className: cname, seat: stu.seat, name: stu.name, studentNo: stu.studentNo || '', total: 0, counts: {} };
+                }
+                stuMap[key].total++;
+                stuMap[key].counts[sk] = (stuMap[key].counts[sk] || 0) + 1;
+              });
+            });
+          });
+        });
+        Object.values(stuMap).forEach(x => aggList.push(x));
+        aggList.sort((a, b) => b.total - a.total || a.className.localeCompare(b.className, 'zh-Hant', { numeric: true }) || (Number(a.seat) || 0) - (Number(b.seat) || 0));
+      }
+
+      return `
+        <div class="space-y-4">
+          <div class="no-print flex flex-wrap items-center justify-between gap-2">
+            <div class="inline-flex bg-slate-100 p-0.5 rounded-lg border border-slate-200">
+              <button type="button" data-ov-mode="daily" class="px-3 py-1.5 rounded-md text-xs font-semibold text-slate-600 hover:text-slate-900">單日總覽</button>
+              <button type="button" data-ov-mode="range" class="px-3 py-1.5 rounded-md text-xs font-semibold bg-white text-indigo-700 shadow-sm">多日區間統計</button>
+            </div>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <input type="date" id="ov-r-start" value="${esc(rangeStart)}" class="h-9 px-2.5 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm font-semibold tabular-nums" />
+              <span class="text-slate-400 text-xs">至</span>
+              <input type="date" id="ov-r-end" value="${esc(rangeEnd)}" class="h-9 px-2.5 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm font-semibold tabular-nums" />
+              <button type="button" id="ov-r-query" class="h-9 px-3.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold">${rangeLoading ? '查詢中…' : '查詢區間'}</button>
+              <button type="button" id="ov-r-export" ${!rangeData ? 'disabled' : ''} class="h-9 inline-flex items-center gap-1 px-3 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-xs font-semibold disabled:opacity-50">${ICONS.download} 匯出統計 CSV</button>
+            </div>
+          </div>
+
+          ${!rangeData ? `
+            <div class="bg-white border border-dashed border-slate-300 rounded-2xl p-10 text-center text-sm text-slate-500">
+              選擇起始與結束日期後點擊「查詢區間」，即可統計每位學生的缺曠與請假節數。
+            </div>
+          ` : `
+            <div class="grid grid-cols-3 gap-3">
+              <div class="bg-white border border-slate-200 rounded-xl p-3.5">
+                <div class="text-xs text-slate-500">有紀錄天數</div>
+                <div class="text-2xl font-bold text-slate-900 mt-1 tabular-nums">${totalDates}</div>
+              </div>
+              <div class="bg-white border border-slate-200 rounded-xl p-3.5">
+                <div class="text-xs text-slate-500">總點名班節數</div>
+                <div class="text-2xl font-bold text-indigo-700 mt-1 tabular-nums">${totalPeriods}</div>
+              </div>
+              <div class="bg-white border border-slate-200 rounded-xl p-3.5">
+                <div class="text-xs text-slate-500">有異常紀錄人數</div>
+                <div class="text-2xl font-bold text-rose-600 mt-1 tabular-nums">${aggList.length}</div>
+              </div>
+            </div>
+            <section class="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
+              <div class="px-4 py-3 border-b border-slate-100 font-bold text-sm text-slate-900">學生區間缺曠累計（${esc(rangeStart)} ~ ${esc(rangeEnd)}）</div>
+              ${aggList.length === 0 ? `<div class="p-8 text-center text-sm text-slate-400">此區間無任何異常紀錄</div>` : `
+                <div class="overflow-x-auto">
+                  <table class="w-full text-xs sm:text-sm border-collapse">
+                    <thead class="bg-slate-50 text-slate-600">
+                      <tr>
+                        <th class="px-3 py-2 text-left font-semibold border-b border-slate-200">班級</th>
+                        <th class="px-3 py-2 text-left font-semibold border-b border-slate-200">座號</th>
+                        <th class="px-3 py-2 text-left font-semibold border-b border-slate-200">姓名</th>
+                        ${abnStatuses.map(s => `<th class="px-2.5 py-2 text-center font-semibold border-b border-slate-200 whitespace-nowrap">${esc(s.label)}</th>`).join('')}
+                        <th class="px-3 py-2 text-center font-semibold border-b border-slate-200">合計節數</th>
+                      </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-100">
+                      ${aggList.map(x => `
+                        <tr class="hover:bg-slate-50">
+                          <td class="px-3 py-2 font-semibold text-slate-800 whitespace-nowrap">${esc(x.className)}</td>
+                          <td class="px-3 py-2 tabular-nums text-slate-600">${esc(x.seat)}</td>
+                          <td class="px-3 py-2 font-semibold text-slate-900 whitespace-nowrap">${esc(x.name)}</td>
+                          ${abnStatuses.map(s => `<td class="px-2.5 py-2 text-center tabular-nums ${x.counts[s.key] ? 'font-bold text-slate-900' : 'text-slate-300'}">${x.counts[s.key] || 0}</td>`).join('')}
+                          <td class="px-3 py-2 text-center font-bold text-rose-600 tabular-nums">${x.total}</td>
+                        </tr>
+                      `).join('')}
+                    </tbody>
+                  </table>
+                </div>
+              `}
+            </section>
+          `}
+        </div>`;
+    }
+
+    function bindOverviewEvents() {
+      document.querySelectorAll('[data-ov-mode]').forEach(btn => {
+        btn.onclick = () => {
+          state.ov.mode = btn.getAttribute('data-ov-mode');
+          render();
+        };
+      });
+
+      if (state.ov.mode === 'range') {
+        const rs = document.getElementById('ov-r-start');
+        const re = document.getElementById('ov-r-end');
+        if (rs) rs.onchange = () => { state.ov.rangeStart = rs.value; };
+        if (re) re.onchange = () => { state.ov.rangeEnd = re.value; };
+        const qBtn = document.getElementById('ov-r-query');
+        if (qBtn) {
+          qBtn.onclick = async () => {
+            if (!state.ov.rangeStart || !state.ov.rangeEnd || state.ov.rangeStart > state.ov.rangeEnd) {
+              toast('請選擇正確的起訖日期', 'warn'); return;
+            }
+            state.ov.rangeLoading = true;
+            render();
+            try {
+              const snap = await db.ref('attendance').orderByKey().startAt(state.ov.rangeStart).endAt(state.ov.rangeEnd).once('value');
+              state.ov.rangeData = snap.val() || {};
+              const classSet = new Set();
+              Object.values(state.ov.rangeData).forEach(day => Object.keys(day || {}).forEach(cid => classSet.add(cid)));
+              await Promise.all([...classSet].map(cid => ensureRoster(cid)));
+            } catch (err) {
+              toast(`查詢失敗：${err.message || err.code}`, 'error');
+            } finally {
+              state.ov.rangeLoading = false;
+              render();
+            }
+          };
+        }
+        const expBtn = document.getElementById('ov-r-export');
+        if (expBtn && state.ov.rangeData) {
+          expBtn.onclick = () => {
+            const abnStatuses = getStatuses().filter(s => s.isAbnormal);
+            const statusMap = getStatusMap();
+            const stuMap = {};
+            Object.values(state.ov.rangeData).forEach(day => {
+              Object.entries(day || {}).forEach(([cid, pObj]) => {
+                const roster = state.rosters[cid] || {};
+                const cname = getClassName(cid);
+                Object.values(pObj || {}).forEach(rec => {
+                  Object.entries(rec.records || {}).forEach(([sid, sk]) => {
+                    if (!statusMap[sk]?.isAbnormal) return;
+                    const key = `${cid}::${sid}`;
+                    if (!stuMap[key]) {
+                      const stu = roster[sid] || { seat: '', name: sid, studentNo: '' };
+                      stuMap[key] = { cname, seat: stu.seat, name: stu.name, studentNo: stu.studentNo || '', total: 0, counts: {} };
+                    }
+                    stuMap[key].total++;
+                    stuMap[key].counts[sk] = (stuMap[key].counts[sk] || 0) + 1;
+                  });
+                });
+              });
+            });
+            const header = ['班級', '座號', '學號', '姓名', ...abnStatuses.map(s => s.label), '合計異常節數'];
+            const rows = [header];
+            Object.values(stuMap)
+              .sort((a, b) => b.total - a.total || a.cname.localeCompare(b.cname, 'zh-Hant', { numeric: true }) || (Number(a.seat) || 0) - (Number(b.seat) || 0))
+              .forEach(x => rows.push([x.cname, x.seat, x.studentNo, x.name, ...abnStatuses.map(s => x.counts[s.key] || 0), x.total]));
+            downloadFile(toCSV(rows), `缺曠區間統計_${state.ov.rangeStart}_${state.ov.rangeEnd}.csv`, 'text/csv;charset=utf-8');
+          };
+        }
+        return;
+      }
+
+      const setOvDate = (d) => { if (d && d !== state.ov.date) { subscribeOvDate(d); render(); } };
+      document.getElementById('ov-date').onchange = (e) => setOvDate(e.target.value);
+      document.getElementById('ov-prev').onclick = () => setOvDate(shiftDateStr(state.ov.date, -1));
+      document.getElementById('ov-next').onclick = () => setOvDate(shiftDateStr(state.ov.date, 1));
+      document.getElementById('ov-today').onclick = () => setOvDate(getTodayTW());
+      document.getElementById('ov-print').onclick = () => window.print();
+
+      document.getElementById('ov-f-period').onchange = (e) => { state.ov.periodFilter = e.target.value; render(); };
+      document.getElementById('ov-f-class').onchange = (e) => { state.ov.classFilter = e.target.value; render(); };
+      document.getElementById('ov-f-status').onchange = (e) => { state.ov.statusFilter = e.target.value; render(); };
+      const ovSearch = document.getElementById('ov-search');
+      if (ovSearch) {
+        ovSearch.oninput = () => {
+          state.ov.search = ovSearch.value;
+          const pos = ovSearch.selectionStart;
+          render();
+          const el = document.getElementById('ov-search');
+          if (el) { el.focus(); el.setSelectionRange(pos, pos); }
+        };
+      }
+
+      document.getElementById('ov-export-abn').onclick = () => exportDailyCSV(true);
+      document.getElementById('ov-export-full').onclick = () => exportDailyCSV(false);
+
+      document.querySelectorAll('[data-ov-cell]').forEach(btn => {
+        btn.onclick = () => {
+          const [cid, pid] = btn.getAttribute('data-ov-cell').split('|');
+          openOvCellModal(cid, pid);
+        };
+      });
+    }
+
+    async function exportDailyCSV(abnormalOnly) {
+      const { date, dateRecords = {} } = state.ov;
+      const statusMap = getStatusMap();
+      const cids = Object.keys(dateRecords);
+      await Promise.all(cids.map(cid => ensureRoster(cid)));
+      const rows = [['日期', '班級', '節次', '座號', '學號', '姓名', '狀態', '科目', '點名教師', '更新時間', '課堂備註']];
+      getSortedClasses(true).forEach(([cid, c]) => {
+        const dayClass = dateRecords[cid];
+        if (!dayClass) return;
+        const roster = state.rosters[cid] || {};
+        getSortedPeriods().forEach(p => {
+          const rec = dayClass[p.id];
+          if (!rec) return;
+          Object.entries(rec.records || {})
+            .sort(([sa], [sb]) => (Number(roster[sa]?.seat) || 0) - (Number(roster[sb]?.seat) || 0))
+            .forEach(([sid, sk]) => {
+              const st = statusMap[sk];
+              if (abnormalOnly && !st?.isAbnormal) return;
+              const stu = roster[sid] || { seat: '', name: sid, studentNo: '' };
+              rows.push([
+                date, c.name, p.name, stu.seat, stu.studentNo || '', stu.name,
+                st ? st.label : sk, rec.subject || '', rec.takenBy || rec.takenByEmail || '',
+                formatDateTimeTW(rec.updatedAt), rec.note || ''
+              ]);
+            });
+        });
+      });
+      if (rows.length === 1) {
+        toast('目前無符合條件的資料可匯出', 'warn');
+        return;
+      }
+      downloadFile(toCSV(rows), `${abnormalOnly ? '每日異常' : '每日點名完整'}_${date}.csv`, 'text/csv;charset=utf-8');
+    }
+
+    async function openOvCellModal(cid, pid) {
+      const date = state.ov.date;
+      const rec = state.ov.dateRecords?.[cid]?.[pid];
+      await ensureRoster(cid);
+      const cname = getClassName(cid);
+      const pname = getCurrentPeriodName(pid);
+
+      if (!rec) {
+        const ok = await confirmModal(`${date} ${cname}「${pname}」尚未點名，要直接前往前台點名頁面補點嗎？`, { title: '尚未點名', confirmText: '前往補點' });
+        if (ok) {
+          state.view = 'attendance';
+          state.att.periodId = pid;
+          state.att.classId = cid;
+          state.att.dirty = false;
+          subscribeAttDate(date);
+          await ensureRoster(cid);
+          buildDraftFromCurrent();
+          render();
+        }
+        return;
+      }
+
+      const roster = state.rosters[cid] || {};
+      const statusMap = getStatusMap();
+      const entries = Object.entries(rec.records || {})
+        .sort(([sa], [sb]) => (Number(roster[sa]?.seat) || 0) - (Number(roster[sb]?.seat) || 0));
+
+      const bodyHtml = `
+        <div class="space-y-3">
+          <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs space-y-1">
+            <div><span class="text-slate-500">日期 / 節次：</span><strong>${esc(date)} · ${esc(pname)}</strong></div>
+            <div><span class="text-slate-500">點名教師：</span><strong>${esc(rec.takenBy || '')}</strong>（${esc(rec.takenByEmail || '')}）</div>
+            <div><span class="text-slate-500">更新時間：</span>${esc(formatDateTimeTW(rec.updatedAt))}</div>
+            ${rec.subject ? `<div><span class="text-slate-500">科目：</span>${esc(rec.subject)}</div>` : ''}
+            ${rec.note ? `<div><span class="text-slate-500">備註：</span>${esc(rec.note)}</div>` : ''}
+          </div>
+          <div class="grid grid-cols-2 sm:grid-cols-3 gap-1.5 max-h-[45vh] overflow-y-auto">
+            ${entries.map(([sid, sk]) => {
+              const stu = roster[sid] || { seat: '?', name: sid };
+              const st = statusMap[sk] || { label: sk, color: 'slate' };
+              const pal = STATUS_COLORS[st.color] || STATUS_COLORS.slate;
+              return `<div class="flex items-center justify-between gap-1 px-2.5 py-1.5 rounded-lg border text-xs ${st.isAbnormal ? pal.row : 'bg-white border-slate-100'}">
+                <span class="truncate"><strong class="tabular-nums mr-1">${esc(stu.seat)}</strong>${esc(stu.name)}</span>
+                <span class="px-1.5 py-0.5 rounded font-semibold text-[11px] border shrink-0 ${pal.badge}">${esc(st.short || st.label)}</span>
+              </div>`;
+            }).join('')}
+          </div>
+        </div>`;
+
+      openModal({
+        title: `${cname} · ${pname} 點名明細`,
+        size: 'max-w-2xl',
+        bodyHtml,
+        footerHtml: `
+          <button type="button" id="m-ov-del" class="mr-auto px-3 py-2 rounded-lg text-rose-600 hover:bg-rose-50 text-xs font-semibold flex items-center gap-1">${ICONS.trash} 刪除此筆紀錄</button>
+          <button type="button" data-modal-close class="px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-50">關閉</button>
+          <button type="button" id="m-ov-edit" class="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold">前往編輯</button>
+        `,
+        onBind: (root) => {
+          root.querySelector('#m-ov-del').onclick = async () => {
+            if (!(await confirmModal(`確定要永久刪除 ${date} ${cname}「${pname}」的點名紀錄嗎？`, { confirmText: '永久刪除', danger: true }))) return;
+            await db.ref(`attendance/${date}/${cid}/${pid}`).remove();
+            toast('已刪除點名紀錄', 'success');
+            closeModal();
+          };
+          root.querySelector('#m-ov-edit').onclick = async () => {
+            closeModal();
+            state.view = 'attendance';
+            state.att.periodId = pid;
+            state.att.classId = cid;
+            state.att.dirty = false;
+            subscribeAttDate(date);
+            await ensureRoster(cid);
+            buildDraftFromCurrent();
+            render();
+          };
+        }
+      });
+    }
+
+    // -------------------------------------------------------------------------
+    // 9B. 班級與學生名冊管理
+    // -------------------------------------------------------------------------
+    function renderRostersTab() {
+      const classes = getSortedClasses(true);
+      const selId = state.rm.selectedClassId;
+      const selClass = state.classes[selId] || null;
+      const students = selId ? getSortedStudents(selId, state.rm.showInactive) : [];
+      const q = state.rm.search.trim().toLowerCase();
+      const filtered = q
+        ? students.filter(([, s]) => `${s.seat} ${s.name} ${s.studentNo || ''} ${s.note || ''}`.toLowerCase().includes(q))
+        : students;
+      const allCount = selId ? Object.keys(state.rosters[selId] || {}).length : 0;
+      const activeCount = selId ? getSortedStudents(selId, false).length : 0;
+
+      return `
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <!-- 左：班級清單 -->
+          <section class="lg:col-span-4 bg-white border border-slate-200 rounded-2xl shadow-sm flex flex-col max-h-[75vh]">
+            <div class="px-4 py-3 border-b border-slate-100 flex items-center justify-between gap-2">
+              <h3 class="font-bold text-sm text-slate-900">班級列表（${classes.length}）</h3>
+              <div class="flex gap-1">
+                <button type="button" id="rm-add-class" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold">${ICONS.plus} 新增</button>
+                <button type="button" id="rm-batch-all" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold" title="批次匯入全校多班學生">全校匯入</button>
+              </div>
+            </div>
+            <div class="p-2 overflow-y-auto flex-1 space-y-1">
+              ${classes.length === 0 ? `<div class="p-6 text-center text-xs text-slate-400">尚無班級，點擊「新增」或「全校匯入」開始建置</div>` : classes.map(([cid, c]) => {
+                const isSel = cid === selId;
+                return `<div class="flex items-center justify-between gap-1 px-2.5 py-2 rounded-xl border transition cursor-pointer ${isSel ? 'bg-indigo-50 border-indigo-300' : 'bg-white border-transparent hover:bg-slate-50'}" data-rm-pick="${esc(cid)}">
+                  <div class="min-w-0">
+                    <div class="flex items-center gap-1.5">
+                      <span class="font-bold text-sm ${c.active === false ? 'text-slate-400 line-through' : 'text-slate-900'}">${esc(c.name)}</span>
+                      ${c.grade ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-500">${esc(c.grade)}年級</span>` : ''}
+                      ${c.active === false ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-rose-50 text-rose-600">停用</span>` : ''}
+                    </div>
+                    ${c.homeroom ? `<div class="text-[11px] text-slate-500 truncate">導師：${esc(c.homeroom)}</div>` : ''}
+                  </div>
+                  <div class="flex items-center gap-0.5 shrink-0">
+                    <button type="button" data-rm-edit-class="${esc(cid)}" class="p-1.5 rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-white" title="編輯班級">${ICONS.edit}</button>
+                    <button type="button" data-rm-del-class="${esc(cid)}" class="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-white" title="刪除班級">${ICONS.trash}</button>
+                  </div>
+                </div>`;
+              }).join('')}
+            </div>
+          </section>
+
+          <!-- 右：學生名冊 -->
+          <section class="lg:col-span-8 bg-white border border-slate-200 rounded-2xl shadow-sm flex flex-col">
+            ${!selClass ? `<div class="p-12 text-center text-sm text-slate-400">請從左側選擇或新增一個班級</div>` : `
+              <div class="px-4 py-3 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 class="font-bold text-slate-900 text-sm">${esc(selClass.name)} 學生名冊</h3>
+                  <p class="text-[11px] text-slate-500 tabular-nums">在籍 ${activeCount} 人 / 總計 ${allCount} 人</p>
+                </div>
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <button type="button" id="rm-add-stu" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold">${ICONS.plus} 新增學生</button>
+                  <button type="button" id="rm-import-cls" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold">${ICONS.upload} Excel 貼上匯入</button>
+                  <button type="button" id="rm-export-cls" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold">${ICONS.download} 匯出 CSV</button>
+                </div>
+              </div>
+              <div class="px-4 py-2.5 border-b border-slate-100 bg-slate-50/50 flex flex-wrap items-center justify-between gap-2">
+                <input type="text" id="rm-search" value="${esc(state.rm.search)}" placeholder="搜尋座號 / 姓名 / 學號" class="h-8 px-2.5 rounded-lg border border-slate-200 bg-white text-xs w-48" />
+                <label class="inline-flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer">
+                  <input type="checkbox" id="rm-show-inactive" ${state.rm.showInactive ? 'checked' : ''} class="rounded border-slate-300 text-indigo-600" />
+                  顯示轉出／非在籍學生
+                </label>
+              </div>
+              ${filtered.length === 0 ? `<div class="p-10 text-center text-sm text-slate-400">此班級尚無學生，可點擊「Excel 貼上匯入」批次建立</div>` : `
+                <div class="overflow-x-auto">
+                  <table class="w-full text-xs sm:text-sm border-collapse">
+                    <thead class="bg-slate-50 text-slate-600">
+                      <tr>
+                        <th class="px-3 py-2 text-left font-semibold border-b border-slate-200 w-16">座號</th>
+                        <th class="px-3 py-2 text-left font-semibold border-b border-slate-200">姓名</th>
+                        <th class="px-3 py-2 text-left font-semibold border-b border-slate-200">學號</th>
+                        <th class="px-3 py-2 text-left font-semibold border-b border-slate-200">備註</th>
+                        <th class="px-3 py-2 text-center font-semibold border-b border-slate-200">狀態</th>
+                        <th class="px-3 py-2 text-right font-semibold border-b border-slate-200">操作</th>
+                      </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-100">
+                      ${filtered.map(([sid, s]) => `
+                        <tr class="hover:bg-slate-50 ${s.active === false ? 'opacity-60 bg-slate-50/50' : ''}">
+                          <td class="px-3 py-2 font-bold tabular-nums">${esc(s.seat)}</td>
+                          <td class="px-3 py-2 font-semibold text-slate-900">${esc(s.name)}</td>
+                          <td class="px-3 py-2 font-mono text-xs text-slate-500">${esc(s.studentNo || '—')}</td>
+                          <td class="px-3 py-2 text-xs text-slate-500">${esc(s.note || '')}</td>
+                          <td class="px-3 py-2 text-center">
+                            <button type="button" data-rm-toggle-stu="${esc(sid)}" class="px-2 py-0.5 rounded-full text-[11px] font-semibold border ${s.active === false ? 'bg-slate-100 text-slate-500 border-slate-300' : 'bg-emerald-50 text-emerald-700 border-emerald-200'}">
+                              ${s.active === false ? '轉出' : '在籍'}
+                            </button>
+                          </td>
+                          <td class="px-3 py-2 text-right whitespace-nowrap">
+                            <button type="button" data-rm-edit-stu="${esc(sid)}" class="p-1.5 rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-indigo-50">${ICONS.edit}</button>
+                            <button type="button" data-rm-del-stu="${esc(sid)}" class="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50">${ICONS.trash}</button>
+                          </td>
+                        </tr>
+                      `).join('')}
+                    </tbody>
+                  </table>
+                </div>
+              `}
+            `}
+          </section>
+        </div>`;
+    }
+
+    function bindRostersEvents() {
+      document.getElementById('rm-add-class').onclick = () => openClassModal(null);
+      document.getElementById('rm-batch-all').onclick = () => openBatchRosterModal('all');
+
+      document.querySelectorAll('[data-rm-pick]').forEach(el => {
+        el.onclick = async (e) => {
+          if (e.target.closest('button')) return;
+          const cid = el.getAttribute('data-rm-pick');
+          state.rm.selectedClassId = cid;
+          await ensureRoster(cid);
+          render();
+        };
+      });
+      document.querySelectorAll('[data-rm-edit-class]').forEach(btn => {
+        btn.onclick = () => openClassModal(btn.getAttribute('data-rm-edit-class'));
+      });
+      document.querySelectorAll('[data-rm-del-class]').forEach(btn => {
+        btn.onclick = async () => {
+          const cid = btn.getAttribute('data-rm-del-class');
+          const cname = getClassName(cid);
+          if (!(await confirmModal(`確定要刪除班級「${cname}」及其名冊嗎？\n（歷史點名紀錄不會被刪除，但建議改用「停用」以保留顯示名稱。）`, { confirmText: '刪除班級', danger: true }))) return;
+          await Promise.all([db.ref(`classes/${cid}`).remove(), db.ref(`rosters/${cid}`).remove()]);
+          delete state.classes[cid];
+          delete state.rosters[cid];
+          const remaining = getSortedClasses(true);
+          state.rm.selectedClassId = remaining[0] ? remaining[0][0] : '';
+          toast(`已刪除班級 ${cname}`, 'success');
+          render();
+        };
+      });
+
+      const addStu = document.getElementById('rm-add-stu');
+      if (addStu) addStu.onclick = () => openStudentModal(state.rm.selectedClassId, null);
+      const impCls = document.getElementById('rm-import-cls');
+      if (impCls) impCls.onclick = () => openBatchRosterModal('single');
+      const expCls = document.getElementById('rm-export-cls');
+      if (expCls) {
+        expCls.onclick = () => {
+          const cid = state.rm.selectedClassId;
+          const cname = getClassName(cid);
+          const rows = [['班級', '座號', '姓名', '學號', '在籍狀態', '備註']];
+          getSortedStudents(cid, true).forEach(([, s]) => {
+            rows.push([cname, s.seat, s.name, s.studentNo || '', s.active === false ? '0' : '1', s.note || '']);
+          });
+          downloadFile(toCSV(rows), `名冊_${cname}.csv`, 'text/csv;charset=utf-8');
+        };
+      }
+      const searchEl = document.getElementById('rm-search');
+      if (searchEl) {
+        searchEl.oninput = () => {
+          state.rm.search = searchEl.value;
+          const pos = searchEl.selectionStart;
+          render();
+          const el = document.getElementById('rm-search');
+          if (el) { el.focus(); el.setSelectionRange(pos, pos); }
+        };
+      }
+      const showInact = document.getElementById('rm-show-inactive');
+      if (showInact) showInact.onchange = () => { state.rm.showInactive = showInact.checked; render(); };
+
+      document.querySelectorAll('[data-rm-toggle-stu]').forEach(btn => {
+        btn.onclick = async () => {
+          const cid = state.rm.selectedClassId;
+          const sid = btn.getAttribute('data-rm-toggle-stu');
+          const cur = state.rosters[cid]?.[sid];
+          if (!cur) return;
+          const next = cur.active === false;
+          await db.ref(`rosters/${cid}/${sid}/active`).set(next);
+          cur.active = next;
+          toast(`${cur.name} 已改為「${next ? '在籍' : '轉出'}」`, 'success');
+          render();
+        };
+      });
+      document.querySelectorAll('[data-rm-edit-stu]').forEach(btn => {
+        btn.onclick = () => openStudentModal(state.rm.selectedClassId, btn.getAttribute('data-rm-edit-stu'));
+      });
+      document.querySelectorAll('[data-rm-del-stu]').forEach(btn => {
+        btn.onclick = async () => {
+          const cid = state.rm.selectedClassId;
+          const sid = btn.getAttribute('data-rm-del-stu');
+          const stu = state.rosters[cid]?.[sid];
+          if (!stu) return;
+          if (!(await confirmModal(`確定要從名冊刪除「${stu.seat} ${stu.name}」嗎？\n（若是轉學生，建議點擊狀態切換為「轉出」即可保留歷史點名紀錄。）`, { confirmText: '刪除學生', danger: true }))) return;
+          await db.ref(`rosters/${cid}/${sid}`).remove();
+          delete state.rosters[cid][sid];
+          toast('已刪除學生', 'success');
+          render();
+        };
+      });
+    }
+
+    function openClassModal(classId) {
+      const existing = classId ? state.classes[classId] : null;
+      openModal({
+        title: existing ? `編輯班級：${existing.name}` : '新增班級',
+        bodyHtml: `
+          <form id="cls-form" class="space-y-3">
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">班級代碼（英文/數字，建立後建議不改）*</label>
+              <input type="text" name="id" value="${esc(classId || '')}" ${existing ? 'readonly' : ''} placeholder="如：701" class="w-full h-9 px-3 rounded-lg border border-slate-300 text-sm ${existing ? 'bg-slate-100 text-slate-500' : ''}" required />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">班級顯示名稱 *</label>
+              <input type="text" name="name" value="${esc(existing?.name || '')}" placeholder="如：701 或 7年1班" class="w-full h-9 px-3 rounded-lg border border-slate-300 text-sm" required />
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">年級</label>
+                <input type="text" name="grade" value="${esc(existing?.grade || '')}" placeholder="如：7" class="w-full h-9 px-3 rounded-lg border border-slate-300 text-sm" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">排序數字</label>
+                <input type="number" name="order" value="${esc(existing?.order != null ? existing.order : 100)}" class="w-full h-9 px-3 rounded-lg border border-slate-300 text-sm" />
+              </div>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">導師姓名（選填）</label>
+              <input type="text" name="homeroom" value="${esc(existing?.homeroom || '')}" class="w-full h-9 px-3 rounded-lg border border-slate-300 text-sm" />
+            </div>
+            <label class="inline-flex items-center gap-2 text-xs font-medium text-slate-700 pt-1">
+              <input type="checkbox" name="active" ${existing?.active === false ? '' : 'checked'} class="rounded border-slate-300 text-indigo-600" />
+              啟用此班級（顯示於前台點名介面）
+            </label>
+          </form>`,
+        footerHtml: `
+          <button type="button" data-modal-close class="px-4 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold">取消</button>
+          <button type="button" id="cls-save" class="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold">儲存</button>`,
+        onBind: (root) => {
+          root.querySelector('#cls-save').onclick = async () => {
+            const f = root.querySelector('#cls-form');
+            const id = sanitizeKey(f.id.value);
+            const name = f.name.value.trim();
+            if (!id || !name) { toast('請填寫班級代碼與名稱', 'warn'); return; }
+            const data = {
+              name,
+              grade: f.grade.value.trim(),
+              order: Number(f.order.value) || 0,
+              homeroom: f.homeroom.value.trim(),
+              active: f.active.checked
+            };
+            await db.ref(`classes/${id}`).set(data);
+            state.classes[id] = data;
+            if (!state.rm.selectedClassId) state.rm.selectedClassId = id;
+            if (!state.att.classId && data.active) state.att.classId = id;
+            toast(`已儲存班級 ${name}`, 'success');
+            closeModal();
+            render();
+          };
+        }
+      });
+    }
+
+    function openStudentModal(classId, studentId) {
+      const existing = studentId ? state.rosters[classId]?.[studentId] : null;
+      const curList = getSortedStudents(classId, true);
+      const nextSeat = curList.length ? Math.max(...curList.map(([, s]) => Number(s.seat) || 0)) + 1 : 1;
+      openModal({
+        title: existing ? `編輯學生：${existing.name}` : `新增學生（${getClassName(classId)}）`,
+        bodyHtml: `
+          <form id="stu-form" class="space-y-3">
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">座號 *</label>
+                <input type="number" name="seat" value="${esc(existing?.seat != null ? existing.seat : nextSeat)}" min="1" class="w-full h-9 px-3 rounded-lg border border-slate-300 text-sm tabular-nums" required />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">學號（選填）</label>
+                <input type="text" name="studentNo" value="${esc(existing?.studentNo || '')}" class="w-full h-9 px-3 rounded-lg border border-slate-300 text-sm font-mono" />
+              </div>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">姓名 *</label>
+              <input type="text" name="name" value="${esc(existing?.name || '')}" class="w-full h-9 px-3 rounded-lg border border-slate-300 text-sm" required />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">備註（選填）</label>
+              <input type="text" name="note" value="${esc(existing?.note || '')}" placeholder="如：副班長、需特別留意" class="w-full h-9 px-3 rounded-lg border border-slate-300 text-sm" />
+            </div>
+            <label class="inline-flex items-center gap-2 text-xs font-medium text-slate-700">
+              <input type="checkbox" name="active" ${existing?.active === false ? '' : 'checked'} class="rounded border-slate-300 text-indigo-600" />
+              在籍中（取消勾選即標記為轉出）
+            </label>
+          </form>`,
+        footerHtml: `
+          <button type="button" data-modal-close class="px-4 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold">取消</button>
+          <button type="button" id="stu-save" class="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold">儲存</button>`,
+        onBind: (root) => {
+          root.querySelector('#stu-save').onclick = async () => {
+            const f = root.querySelector('#stu-form');
+            const name = f.name.value.trim();
+            const seat = Number(f.seat.value);
+            if (!name || !seat) { toast('請填寫有效的座號與姓名', 'warn'); return; }
+            const sid = studentId || db.ref(`rosters/${classId}`).push().key;
+            const data = {
+              seat,
+              name,
+              studentNo: f.studentNo.value.trim(),
+              note: f.note.value.trim(),
+              active: f.active.checked
+            };
+            await db.ref(`rosters/${classId}/${sid}`).set(data);
+            if (!state.rosters[classId]) state.rosters[classId] = {};
+            state.rosters[classId][sid] = data;
+            if (state.att.classId === classId && !state.att.dirty) buildDraftFromCurrent();
+            toast(`已儲存學生 ${name}`, 'success');
+            closeModal();
+            render();
+          };
+        }
+      });
+    }
+
+    function openBatchRosterModal(mode) {
+      const isAll = mode === 'all';
+      const targetClassId = state.rm.selectedClassId;
+      const sample = isAll
+        ? `701\t1\t陳大文\t115001\t1\n701\t2\t林小華\t115002\t1\n702\t1\t張志明\t115035\t1`
+        : `1\t陳大文\t115001\t\n2\t林小華\t115002\t班長\n3\t王美玲\t115003\t`;
+
+      let parsedRows = [];
+
+      openModal({
+        title: isAll ? '全校多班 Excel / CSV 貼上匯入' : `匯入學生名冊（${getClassName(targetClassId)}）`,
+        size: 'max-w-2xl',
+        bodyHtml: `
+          <div class="space-y-3">
+            <div class="bg-indigo-50 border border-indigo-200 rounded-xl p-3 text-xs text-indigo-900 leading-relaxed">
+              可直接從 Excel 或 Google 試算表<strong>複製多列後貼上</strong>（自動支援 Tab 或逗號分隔，並自動略過標題列）。<br/>
+              ${isAll
+                ? '欄位順序：<strong>班級代碼, 座號, 姓名, 學號(選填), 在籍(1/0，選填), 備註(選填)</strong>。不存在的班級會自動建立！'
+                : '欄位順序：<strong>座號, 姓名, 學號(選填), 備註(選填), 在籍(1/0，選填)</strong>。'}
+            </div>
+            <textarea id="imp-text" rows="7" placeholder="${esc(sample)}" class="w-full p-3 rounded-xl border border-slate-300 font-mono text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"></textarea>
+            <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <label class="inline-flex items-center gap-1.5 text-slate-700">
+                <input type="checkbox" id="imp-update-seat" checked class="rounded border-slate-300 text-indigo-600" />
+                若座號相同（在籍中），直接更新原資料以保留點名歷史
+              </label>
+              <button type="button" id="imp-preview-btn" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white font-semibold">解析預覽</button>
+            </div>
+            <div id="imp-preview-area"></div>
+          </div>`,
+        footerHtml: `
+          <button type="button" data-modal-close class="px-4 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold">取消</button>
+          <button type="button" id="imp-commit-btn" disabled class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-40">確認寫入資料庫</button>`,
+        onBind: (root) => {
+          const previewArea = root.querySelector('#imp-preview-area');
+          const commitBtn = root.querySelector('#imp-commit-btn');
+
+          root.querySelector('#imp-preview-btn').onclick = () => {
+            const raw = parseTabularLines(root.querySelector('#imp-text').value);
+            parsedRows = [];
+            raw.forEach(cols => {
+              if (isAll) {
+                if (cols.length < 3) return;
+                const cid = sanitizeKey(cols[0]);
+                const seatNum = Number(cols[1]);
+                const name = cols[2];
+                if (!cid || !name || Number.isNaN(seatNum) || seatNum <= 0) return; // 自動略過標題列
+                const studentNo = cols[3] || '';
+                const activeRaw = String(cols[4] ?? '').trim();
+                const active = !(activeRaw === '0' || activeRaw === 'false' || activeRaw === '否' || activeRaw === '轉出');
+                const note = cols[5] || '';
+                parsedRows.push({ cid, className: cols[0], seat: seatNum, name, studentNo, active, note });
+              } else {
+                if (cols.length < 2) return;
+                const seatNum = Number(cols[0]);
+                const name = cols[1];
+                if (!name || Number.isNaN(seatNum) || seatNum <= 0) return;
+                const studentNo = cols[2] || '';
+                const note = cols[3] || '';
+                const activeRaw = String(cols[4] ?? '').trim();
+                const active = !(activeRaw === '0' || activeRaw === 'false' || activeRaw === '否' || activeRaw === '轉出');
+                parsedRows.push({ cid: targetClassId, className: getClassName(targetClassId), seat: seatNum, name, studentNo, active, note });
+              }
+            });
+
+            if (parsedRows.length === 0) {
+              previewArea.innerHTML = `<div class="p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-lg text-xs">未解析到有效資料，請確認欄位順序與格式。</div>`;
+              commitBtn.disabled = true;
+              return;
+            }
+            const clsSet = new Set(parsedRows.map(r => r.cid));
+            commitBtn.disabled = false;
+            previewArea.innerHTML = `
+              <div class="border border-slate-200 rounded-xl overflow-hidden">
+                <div class="bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 border-b border-slate-200">
+                  解析成功：共 <span class="text-emerald-700">${parsedRows.length}</span> 筆學生（涵蓋 ${clsSet.size} 個班級）${parsedRows.length > 15 ? '，下方顯示前 15 筆預覽' : ''}
+                </div>
+                <div class="max-h-48 overflow-y-auto">
+                  <table class="w-full text-xs border-collapse">
+                    <thead class="bg-slate-50 text-slate-500">
+                      <tr><th class="px-2 py-1.5 text-left">班級</th><th class="px-2 py-1.5 text-left">座號</th><th class="px-2 py-1.5 text-left">姓名</th><th class="px-2 py-1.5 text-left">學號</th><th class="px-2 py-1.5 text-left">狀態</th><th class="px-2 py-1.5 text-left">備註</th></tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-100">
+                      ${parsedRows.slice(0, 15).map(r => `<tr><td class="px-2 py-1">${esc(r.className)}</td><td class="px-2 py-1 tabular-nums">${esc(r.seat)}</td><td class="px-2 py-1 font-semibold">${esc(r.name)}</td><td class="px-2 py-1 font-mono">${esc(r.studentNo)}</td><td class="px-2 py-1">${r.active ? '在籍' : '轉出'}</td><td class="px-2 py-1">${esc(r.note)}</td></tr>`).join('')}
+                    </tbody>
+                  </table>
+                </div>
+              </div>`;
+          };
+
+          commitBtn.onclick = async () => {
+            if (!parsedRows.length) return;
+            const matchSeat = root.querySelector('#imp-update-seat').checked;
+            commitBtn.disabled = true;
+            commitBtn.textContent = '寫入中…';
+
+            try {
+              const clsIds = [...new Set(parsedRows.map(r => r.cid))];
+              await Promise.all(clsIds.map(cid => ensureRoster(cid)));
+
+              const updates = {};
+              const newClasses = [];
+              clsIds.forEach(cid => {
+                if (!state.classes[cid]) {
+                  const first = parsedRows.find(r => r.cid === cid);
+                  const gradeMatch = first.className.match(/^([0-9])/);
+                  const orderNum = Number(first.className) || 999;
+                  const clsObj = { name: first.className, grade: gradeMatch ? gradeMatch[1] : '', order: orderNum, homeroom: '', active: true };
+                  updates[`classes/${cid}`] = clsObj;
+                  state.classes[cid] = clsObj;
+                  newClasses.push(cid);
+                }
+              });
+
+              let seq = 0;
+              parsedRows.forEach(r => {
+                const roster = state.rosters[r.cid] || {};
+                let sid = null;
+                if (matchSeat) {
+                  const found = Object.entries(roster).find(([, s]) => s && s.active !== false && Number(s.seat) === r.seat);
+                  if (found) sid = found[0];
+                }
+                if (!sid && r.studentNo) {
+                  const foundNo = Object.entries(roster).find(([, s]) => s && s.studentNo && s.studentNo === r.studentNo);
+                  if (foundNo) sid = foundNo[0];
+                }
+                if (!sid) {
+                  sid = `s_${Date.now()}_${seq++}`;
+                }
+                const stuObj = { seat: r.seat, name: r.name, studentNo: r.studentNo, active: r.active, note: r.note };
+                updates[`rosters/${r.cid}/${sid}`] = stuObj;
+                if (!state.rosters[r.cid]) state.rosters[r.cid] = {};
+                state.rosters[r.cid][sid] = stuObj;
+              });
+
+              // 分批寫入避免單次請求過大
+              const entries = Object.entries(updates);
+              for (let i = 0; i < entries.length; i += 400) {
+                const chunk = Object.fromEntries(entries.slice(i, i + 400));
+                await db.ref().update(chunk);
+              }
+
+              if (!state.rm.selectedClassId && clsIds[0]) state.rm.selectedClassId = clsIds[0];
+              if (!state.att.classId && clsIds[0]) state.att.classId = clsIds[0];
+              if (clsIds.includes(state.att.classId) && !state.att.dirty) buildDraftFromCurrent();
+
+              toast(`成功匯入 ${parsedRows.length} 筆學生${newClasses.length ? `（並新建 ${newClasses.length} 個班級）` : ''}`, 'success');
+              closeModal();
+              render();
+            } catch (err) {
+              console.error(err);
+              toast(`匯入失敗：${err.message || err.code}`, 'error');
+              commitBtn.disabled = false;
+              commitBtn.textContent = '確認寫入資料庫';
+            }
+          };
+        }
+      });
+    }
+
+    // -------------------------------------------------------------------------
+    // 9C. 教師 Email 白名單管理
+    // -------------------------------------------------------------------------
+    function renderTeachersTab() {
+      const entries = Object.entries(state.teachers || {});
+      const enabledCount = entries.filter(([, t]) => t && t.enabled === true).length;
+      const disabledCount = entries.length - enabledCount;
+      const q = state.tm.search.trim().toLowerCase();
+      const filtered = entries
+        .filter(([, t]) => {
+          if (!t) return false;
+          if (state.tm.filter === 'enabled' && t.enabled !== true) return false;
+          if (state.tm.filter === 'disabled' && t.enabled === true) return false;
+          if (q && !`${t.email} ${t.name || ''} ${t.note || ''}`.toLowerCase().includes(q)) return false;
+          return true;
+        })
+        .sort(([, a], [, b]) => String(a.email || '').localeCompare(String(b.email || '')));
+
+      return `
+        <div class="space-y-4">
+          <div class="bg-indigo-50 border border-indigo-200 rounded-xl p-3.5 text-xs text-indigo-900 leading-relaxed">
+            <strong>系統管理員自動擁有完整權限</strong>（不需加入下方白名單）：
+            ${ADMIN_EMAILS.map(e => `<code class="px-1.5 py-0.5 bg-white/80 rounded border border-indigo-200 font-mono">${esc(e)}</code>`).join('、')}
+            <br/>離職或代課結束的教師建議改為「<strong>停用</strong>」，既能立即收回點名權限，又不會影響歷史紀錄追蹤。
+          </div>
+
+          <section class="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
+            <div class="px-4 py-3 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2 flex-wrap">
+                <h3 class="font-bold text-slate-900 text-sm">教師白名單</h3>
+                <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-100 text-emerald-800 tabular-nums">已啟用 ${enabledCount}</span>
+                <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-600 tabular-nums">已停用 ${disabledCount}</span>
+              </div>
+              <div class="flex flex-wrap gap-1.5">
+                <button type="button" id="tm-add" class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold">${ICONS.plus} 新增教師</button>
+                <button type="button" id="tm-batch" class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold">${ICONS.upload} 批次貼上匯入</button>
+                <button type="button" id="tm-export" class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold">${ICONS.download} 匯出 CSV</button>
+              </div>
+            </div>
+            <div class="px-4 py-2.5 border-b border-slate-100 bg-slate-50/50 flex flex-wrap items-center gap-2">
+              <input type="text" id="tm-search" value="${esc(state.tm.search)}" placeholder="搜尋 Email / 姓名 / 備註" class="h-8 px-2.5 rounded-lg border border-slate-200 bg-white text-xs w-56" />
+              <select id="tm-filter" class="h-8 px-2 rounded-lg border border-slate-200 bg-white text-xs">
+                <option value="all" ${state.tm.filter === 'all' ? 'selected' : ''}>全部狀態</option>
+                <option value="enabled" ${state.tm.filter === 'enabled' ? 'selected' : ''}>僅顯示已啟用</option>
+                <option value="disabled" ${state.tm.filter === 'disabled' ? 'selected' : ''}>僅顯示已停用</option>
+              </select>
+            </div>
+            ${filtered.length === 0 ? `<div class="p-10 text-center text-sm text-slate-400">尚無符合條件的教師白名單紀錄</div>` : `
+              <div class="overflow-x-auto">
+                <table class="w-full text-xs sm:text-sm border-collapse">
+                  <thead class="bg-slate-50 text-slate-600">
+                    <tr>
+                      <th class="px-3 py-2 text-left font-semibold border-b border-slate-200">Google Email</th>
+                      <th class="px-3 py-2 text-left font-semibold border-b border-slate-200">姓名</th>
+                      <th class="px-3 py-2 text-left font-semibold border-b border-slate-200">備註</th>
+                      <th class="px-3 py-2 text-center font-semibold border-b border-slate-200">授權狀態</th>
+                      <th class="px-3 py-2 text-right font-semibold border-b border-slate-200">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-slate-100">
+                    ${filtered.map(([eKey, t]) => `
+                      <tr class="hover:bg-slate-50 ${t.enabled ? '' : 'opacity-60'}">
+                        <td class="px-3 py-2 font-mono text-xs text-slate-800">${esc(t.email)}</td>
+                        <td class="px-3 py-2 font-semibold text-slate-900 whitespace-nowrap">${esc(t.name || '—')}</td>
+                        <td class="px-3 py-2 text-xs text-slate-500">${esc(t.note || '')}</td>
+                        <td class="px-3 py-2 text-center">
+                          <button type="button" data-tm-toggle="${esc(eKey)}" class="px-2.5 py-1 rounded-full text-[11px] font-semibold border transition ${t.enabled ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100' : 'bg-slate-100 text-slate-500 border-slate-300 hover:bg-slate-200'}">
+                            ${t.enabled ? '啟用中' : '已停用'}
+                          </button>
+                        </td>
+                        <td class="px-3 py-2 text-right whitespace-nowrap">
+                          <button type="button" data-tm-edit="${esc(eKey)}" class="p-1.5 rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-indigo-50">${ICONS.edit}</button>
+                          <button type="button" data-tm-del="${esc(eKey)}" class="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50">${ICONS.trash}</button>
+                        </td>
+                      </tr>
+                    `).join('')}
+                  </tbody>
+                </table>
+              </div>
+            `}
+          </section>
+        </div>`;
+    }
+
+    function bindTeachersEvents() {
+      document.getElementById('tm-add').onclick = () => openTeacherModal(null);
+      document.getElementById('tm-batch').onclick = openBatchTeachersModal;
+      document.getElementById('tm-export').onclick = () => {
+        const rows = [['Email', '姓名', '啟用(1/0)', '備註']];
+        Object.values(state.teachers || {}).forEach(t => {
+          rows.push([t.email, t.name || '', t.enabled ? '1' : '0', t.note || '']);
+        });
+        downloadFile(toCSV(rows), `教師白名單_${getTodayTW()}.csv`, 'text/csv;charset=utf-8');
+      };
+      const sEl = document.getElementById('tm-search');
+      if (sEl) {
+        sEl.oninput = () => {
+          state.tm.search = sEl.value;
+          const pos = sEl.selectionStart;
+          render();
+          const el = document.getElementById('tm-search');
+          if (el) { el.focus(); el.setSelectionRange(pos, pos); }
+        };
+      }
+      document.getElementById('tm-filter').onchange = (e) => { state.tm.filter = e.target.value; render(); };
+
+      document.querySelectorAll('[data-tm-toggle]').forEach(btn => {
+        btn.onclick = async () => {
+          const k = btn.getAttribute('data-tm-toggle');
+          const t = state.teachers[k];
+          if (!t) return;
+          const next = !t.enabled;
+          await db.ref(`settings/teachers/${k}`).update({ enabled: next, updatedAt: Date.now() });
+          t.enabled = next;
+          t.updatedAt = Date.now();
+          toast(`${t.email} 已${next ? '啟用' : '停用'}`, 'success');
+          render();
+        };
+      });
+      document.querySelectorAll('[data-tm-edit]').forEach(btn => {
+        btn.onclick = () => openTeacherModal(btn.getAttribute('data-tm-edit'));
+      });
+      document.querySelectorAll('[data-tm-del]').forEach(btn => {
+        btn.onclick = async () => {
+          const k = btn.getAttribute('data-tm-del');
+          const t = state.teachers[k];
+          if (!t) return;
+          if (!(await confirmModal(`確定要從白名單移除 ${t.email} 嗎？`, { confirmText: '移除', danger: true }))) return;
+          await db.ref(`settings/teachers/${k}`).remove();
+          delete state.teachers[k];
+          toast('已移除教師', 'success');
+          render();
+        };
+      });
+    }
+
+    function openTeacherModal(eKey) {
+      const existing = eKey ? state.teachers[eKey] : null;
+      openModal({
+        title: existing ? '編輯教師白名單' : '新增教師至白名單',
+        bodyHtml: `
+          <form id="tm-form" class="space-y-3">
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Google Email *</label>
+              <input type="email" name="email" value="${esc(existing?.email || '')}" ${existing ? 'readonly' : ''} placeholder="teacher@mail.ftjh.tc.edu.tw" class="w-full h-9 px-3 rounded-lg border border-slate-300 text-sm font-mono ${existing ? 'bg-slate-100 text-slate-500' : ''}" required />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">教師姓名（顯示於點名紀錄）</label>
+              <input type="text" name="name" value="${esc(existing?.name || '')}" placeholder="如：王老師" class="w-full h-9 px-3 rounded-lg border border-slate-300 text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">備註（選填，如任教科目）</label>
+              <input type="text" name="note" value="${esc(existing?.note || '')}" class="w-full h-9 px-3 rounded-lg border border-slate-300 text-sm" />
+            </div>
+            <label class="inline-flex items-center gap-2 text-xs font-medium text-slate-700">
+              <input type="checkbox" name="enabled" ${existing?.enabled === false ? '' : 'checked'} class="rounded border-slate-300 text-indigo-600" />
+              啟用點名權限
+            </label>
+          </form>`,
+        footerHtml: `
+          <button type="button" data-modal-close class="px-4 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold">取消</button>
+          <button type="button" id="tm-save" class="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold">儲存</button>`,
+        onBind: (root) => {
+          root.querySelector('#tm-save').onclick = async () => {
+            const f = root.querySelector('#tm-form');
+            const email = f.email.value.trim().toLowerCase();
+            if (!email || !email.includes('@')) { toast('請輸入有效的 Email', 'warn'); return; }
+            const key = eKey || emailToKey(email);
+            const obj = {
+              email,
+              name: f.name.value.trim(),
+              note: f.note.value.trim(),
+              enabled: f.enabled.checked,
+              updatedAt: Date.now()
+            };
+            await db.ref(`settings/teachers/${key}`).set(obj);
+            state.teachers[key] = obj;
+            toast(`已儲存教師 ${email}`, 'success');
+            closeModal();
+            render();
+          };
+        }
+      });
+    }
+
+    function openBatchTeachersModal() {
+      let parsed = [];
+      openModal({
+        title: '批次貼上匯入教師 Email 白名單',
+        size: 'max-w-xl',
+        bodyHtml: `
+          <div class="space-y-3">
+            <div class="bg-indigo-50 border border-indigo-200 rounded-xl p-3 text-xs text-indigo-900 leading-relaxed">
+              每行一位教師，支援純 Email 或 <strong>Email, 姓名, 備註</strong>（支援 Excel Tab 或逗號分隔），並自動轉換為小寫去重。
+            </div>
+            <textarea id="tmb-text" rows="7" placeholder="t01@mail.ftjh.tc.edu.tw&#9;王小明&#9;國文科&#10;t02@mail.ftjh.tc.edu.tw,林小華,數學科" class="w-full p-3 rounded-xl border border-slate-300 font-mono text-xs"></textarea>
+            <div class="flex justify-end">
+              <button type="button" id="tmb-parse" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold">解析預覽</button>
+            </div>
+            <div id="tmb-preview"></div>
+          </div>`,
+        footerHtml: `
+          <button type="button" data-modal-close class="px-4 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold">取消</button>
+          <button type="button" id="tmb-commit" disabled class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-40">確認匯入</button>`,
+        onBind: (root) => {
+          const prev = root.querySelector('#tmb-preview');
+          const commit = root.querySelector('#tmb-commit');
+          root.querySelector('#tmb-parse').onclick = () => {
+            const rows = parseTabularLines(root.querySelector('#tmb-text').value);
+            const seen = new Set();
+            parsed = [];
+            rows.forEach(cols => {
+              const email = String(cols[0] || '').trim().toLowerCase();
+              if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return;
+              if (seen.has(email)) return;
+              seen.add(email);
+              parsed.push({ email, name: cols[1] || '', note: cols[2] || '' });
+            });
+            if (!parsed.length) {
+              prev.innerHTML = `<div class="p-3 bg-rose-50 border border-rose-200 rounded-lg text-xs text-rose-700">未解析到有效 Email</div>`;
+              commit.disabled = true;
+              return;
+            }
+            commit.disabled = false;
+            prev.innerHTML = `
+              <div class="border border-slate-200 rounded-xl p-2.5 text-xs space-y-1 max-h-40 overflow-y-auto">
+                <div class="font-semibold text-emerald-700 pb-1 border-b border-slate-100">解析到 ${parsed.length} 筆不重複教師帳號（匯入後預設為啟用）</div>
+                ${parsed.map(r => `<div class="flex justify-between gap-2 font-mono"><span>${esc(r.email)}</span><span class="font-sans text-slate-600">${esc(r.name)} ${esc(r.note)}</span></div>`).join('')}
+              </div>`;
+          };
+          commit.onclick = async () => {
+            const updates = {};
+            const now = Date.now();
+            parsed.forEach(r => {
+              const k = emailToKey(r.email);
+              const existing = state.teachers[k];
+              const obj = {
+                email: r.email,
+                name: r.name || (existing?.name || ''),
+                note: r.note || (existing?.note || ''),
+                enabled: true,
+                updatedAt: now
+              };
+              updates[`settings/teachers/${k}`] = obj;
+              state.teachers[k] = obj;
+            });
+            await db.ref().update(updates);
+            toast(`已匯入 ${parsed.length} 位教師白名單`, 'success');
+            closeModal();
+            render();
+          };
+        }
+      });
+    }
+
+    // -------------------------------------------------------------------------
+    // 9D. 系統設定（節次、點名狀態、校名與示範資料）
+    // -------------------------------------------------------------------------
+    function renderSettingsTab() {
+      const periods = getSortedPeriods();
+      const statuses = getStatuses();
+      const colorOpts = Object.keys(STATUS_COLORS);
+
+      return `
+        <div class="space-y-4">
+          <section class="bg-white border border-slate-200 rounded-2xl shadow-sm p-4 sm:p-5 space-y-4">
+            <h3 class="font-bold text-slate-900 text-sm">基本資訊</h3>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">系統 / 學校名稱</label>
+                <input type="text" id="cfg-school" value="${esc(state.config.schoolName)}" class="w-full h-9 px-3 rounded-lg border border-slate-300 text-sm" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">學年度 / 學期</label>
+                <input type="text" id="cfg-sem" value="${esc(state.config.semester)}" class="w-full h-9 px-3 rounded-lg border border-slate-300 text-sm" />
+              </div>
+            </div>
+          </section>
+
+          <section class="bg-white border border-slate-200 rounded-2xl shadow-sm p-4 sm:p-5 space-y-3">
+            <div class="flex items-center justify-between">
+              <h3 class="font-bold text-slate-900 text-sm">每日節次清單</h3>
+              <button type="button" id="cfg-add-period" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold">${ICONS.plus} 新增節次</button>
+            </div>
+            <p class="text-[11px] text-slate-500">建議勿任意更改已有點名紀錄的節次代碼，只需調整顯示名稱或排序即可。</p>
+            <div id="cfg-periods-list" class="space-y-2">
+              ${periods.map((p, idx) => `
+                <div class="flex items-center gap-2" data-p-idx="${idx}">
+                  <input type="text" data-p-id value="${esc(p.id)}" class="w-20 h-9 px-2 rounded-lg border border-slate-200 bg-slate-50 text-xs font-mono" title="節次代碼" />
+                  <input type="text" data-p-name value="${esc(p.name)}" class="flex-1 h-9 px-3 rounded-lg border border-slate-300 text-sm" placeholder="顯示名稱" />
+                  <input type="number" data-p-order value="${esc(p.order != null ? p.order : idx)}" class="w-16 h-9 px-2 rounded-lg border border-slate-200 text-xs text-center tabular-nums" title="排序" />
+                  <button type="button" data-p-del="${idx}" class="p-2 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50" title="移除節次">${ICONS.trash}</button>
+                </div>
+              `).join('')}
+            </div>
+          </section>
+
+          <section class="bg-white border border-slate-200 rounded-2xl shadow-sm p-4 sm:p-5 space-y-3">
+            <div class="flex items-center justify-between">
+              <h3 class="font-bold text-slate-900 text-sm">點名狀態標籤</h3>
+              <button type="button" id="cfg-add-status" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold">${ICONS.plus} 新增狀態</button>
+            </div>
+            <div id="cfg-statuses-list" class="space-y-2">
+              ${statuses.map((s, idx) => `
+                <div class="flex flex-wrap sm:flex-nowrap items-center gap-2 bg-slate-50/70 p-2 rounded-xl border border-slate-100" data-s-idx="${idx}">
+                  <input type="text" data-s-key value="${esc(s.key)}" class="w-24 h-8 px-2 rounded-lg border border-slate-200 bg-white text-xs font-mono" placeholder="代碼" />
+                  <input type="text" data-s-label value="${esc(s.label)}" class="w-24 h-8 px-2 rounded-lg border border-slate-300 bg-white text-xs" placeholder="名稱" />
+                  <input type="text" data-s-short value="${esc(s.short || '')}" maxlength="2" class="w-14 h-8 px-2 rounded-lg border border-slate-300 bg-white text-xs text-center" placeholder="簡稱" />
+                  <select data-s-color class="h-8 px-2 rounded-lg border border-slate-300 bg-white text-xs">
+                    ${colorOpts.map(c => `<option value="${c}" ${s.color === c ? 'selected' : ''}>${c}</option>`).join('')}
+                  </select>
+                  <label class="inline-flex items-center gap-1 text-xs text-slate-600 whitespace-nowrap">
+                    <input type="checkbox" data-s-abn ${s.isAbnormal ? 'checked' : ''} class="rounded border-slate-300 text-indigo-600" />
+                    計入異常
+                  </label>
+                  <button type="button" data-s-del="${idx}" class="ml-auto p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50">${ICONS.trash}</button>
+                </div>
+              `).join('')}
+            </div>
+          </section>
+
+          <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <button type="button" id="cfg-load-demo" class="px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold">載入示範班級與學生（測試用）</button>
+            <div class="flex gap-2">
+              <button type="button" id="cfg-reset-default" class="px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-600 text-xs font-semibold">還原預設欄位</button>
+              <button type="button" id="cfg-save" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold shadow-sm">儲存系統設定</button>
+            </div>
+          </div>
+        </div>`;
+    }
+
+    function readSettingsForm() {
+      const periods = [...document.querySelectorAll('[data-p-idx]')].map((row, idx) => ({
+        id: sanitizeKey(row.querySelector('[data-p-id]').value) || `p${idx}`,
+        name: row.querySelector('[data-p-name]').value.trim() || `節次 ${idx + 1}`,
+        order: Number(row.querySelector('[data-p-order]').value)
+      })).map((p, i) => ({ ...p, order: Number.isNaN(p.order) ? i : p.order }));
+
+      const statuses = [...document.querySelectorAll('[data-s-idx]')].map((row, idx) => ({
+        key: sanitizeKey(row.querySelector('[data-s-key]').value) || `st_${idx}`,
+        label: row.querySelector('[data-s-label]').value.trim() || '未命名',
+        short: row.querySelector('[data-s-short]').value.trim() || row.querySelector('[data-s-label]').value.trim().slice(0, 1) || '?',
+        color: row.querySelector('[data-s-color]').value || 'slate',
+        isAbnormal: row.querySelector('[data-s-abn]').checked
+      }));
+
+      return {
+        schoolName: (document.getElementById('cfg-school')?.value || '').trim() || DEFAULT_CONFIG.schoolName,
+        semester: (document.getElementById('cfg-sem')?.value || '').trim() || DEFAULT_CONFIG.semester,
+        periods,
+        statuses
+      };
+    }
+
+    function bindSettingsEvents() {
+      document.getElementById('cfg-add-period').onclick = () => {
+        state.config = readSettingsForm();
+        const nextOrd = state.config.periods.length;
+        state.config.periods.push({ id: `p${Date.now().toString(36).slice(-4)}`, name: `新增節次`, order: nextOrd });
+        render();
+      };
+      document.querySelectorAll('[data-p-del]').forEach(btn => {
+        btn.onclick = () => {
+          state.config = readSettingsForm();
+          if (state.config.periods.length <= 1) { toast('至少須保留 1 個節次', 'warn'); return; }
+          state.config.periods.splice(Number(btn.getAttribute('data-p-del')), 1);
+          render();
+        };
+      });
+      document.getElementById('cfg-add-status').onclick = () => {
+        state.config = readSettingsForm();
+        state.config.statuses.push({ key: `st${Date.now().toString(36).slice(-3)}`, label: '新狀態', short: '新', color: 'slate', isAbnormal: true });
+        render();
+      };
+      document.querySelectorAll('[data-s-del]').forEach(btn => {
+        btn.onclick = () => {
+          state.config = readSettingsForm();
+          if (state.config.statuses.length <= 2) { toast('至少須保留 2 種狀態', 'warn'); return; }
+          state.config.statuses.splice(Number(btn.getAttribute('data-s-del')), 1);
+          render();
+        };
+      });
+      document.getElementById('cfg-reset-default').onclick = async () => {
+        if (!(await confirmModal('要將畫面上的節次與狀態還原為預設值嗎？（需再點擊「儲存系統設定」才會寫入雲端）'))) return;
+        state.config = JSON.parse(JSON.stringify(DEFAULT_CONFIG));
+        render();
+      };
+      document.getElementById('cfg-save').onclick = async () => {
+        const next = readSettingsForm();
+        if (!next.periods.length) { toast('至少須保留 1 個節次', 'warn'); return; }
+        if (!next.statuses.some(s => !s.isAbnormal)) { toast('至少須保留 1 個非異常的預設出席狀態', 'warn'); return; }
+        try {
+          await db.ref('settings/config').set(next);
+          state.config = next;
+          document.title = `${next.schoolName} | register`;
+          toast('系統設定已儲存', 'success');
+          render();
+        } catch (err) {
+          toast(`儲存失敗：${err.message || err.code}`, 'error');
+        }
+      };
+      document.getElementById('cfg-load-demo').onclick = async () => {
+        if (!(await confirmModal('將寫入 3 個示範班級（701、702、801）與各 6 名示範學生（不會覆蓋既有其他班級），確定繼續？', { title: '載入示範資料', confirmText: '確認載入' }))) return;
+        const demoClasses = {
+          '701': { name: '701', grade: '7', order: 701, homeroom: '陳導師', active: true },
+          '702': { name: '702', grade: '7', order: 702, homeroom: '林導師', active: true },
+          '801': { name: '801', grade: '8', order: 801, homeroom: '張導師', active: true }
+        };
+        const names = ['陳宇軒', '林品妍', '黃宥翔', '張芷涵', '李承翰', '王詠晴'];
+        const updates = {};
+        Object.entries(demoClasses).forEach(([cid, c]) => {
+          updates[`classes/${cid}`] = c;
+          names.forEach((nm, i) => {
+            updates[`rosters/${cid}/demo_${cid}_${i + 1}`] = {
+              seat: i + 1, name: nm, studentNo: `115${cid}0${i + 1}`, active: true, note: ''
+            };
+          });
+        });
+        await db.ref().update(updates);
+        Object.assign(state.classes, demoClasses);
+        Object.keys(demoClasses).forEach(cid => { delete state.rosters[cid]; });
+        await ensureRoster('701', true);
+        if (!state.att.classId) state.att.classId = '701';
+        if (!state.rm.selectedClassId) state.rm.selectedClassId = '701';
+        buildDraftFromCurrent();
+        toast('已載入示範班級與學生資料', 'success');
+        render();
+      };
+    }
+
+    // -------------------------------------------------------------------------
+    // 9E. JSON 備份與還原（本機檔案 ＋ 雲端 /backups 快照）
+    // -------------------------------------------------------------------------
+    function renderBackupsTab() {
+      const snaps = Object.entries(state.backupsMeta || {})
+        .sort(([, a], [, b]) => (b.createdAt || 0) - (a.createdAt || 0));
+
+      return `
+        <div class="space-y-4">
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <!-- 本機 JSON 下載 / 還原 -->
+            <section class="bg-white border border-slate-200 rounded-2xl shadow-sm p-5 space-y-3">
+              <div class="flex items-center gap-2 text-indigo-700 font-bold text-sm">
+                ${ICONS.download} 本機 JSON 備份與還原
+              </div>
+              <p class="text-xs text-slate-600 leading-relaxed">
+                匯出內容包含：<strong>系統設定、教師白名單、所有班級、學生名冊、全部歷史點名紀錄</strong>（不含雲端舊快照）。建議每學期或重大異動前下載保存。
+              </p>
+              <div class="flex flex-wrap gap-2 pt-1">
+                <button type="button" id="bk-dl-local" class="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold">
+                  ${ICONS.download} 下載完整 JSON 備份
+                </button>
+                <label class="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold cursor-pointer">
+                  ${ICONS.upload} 匯入 JSON 還原
+                  <input type="file" id="bk-file-input" accept=".json,application/json" class="hidden" />
+                </label>
+              </div>
+            </section>
+
+            <!-- 建立雲端快照 -->
+            <section class="bg-white border border-slate-200 rounded-2xl shadow-sm p-5 space-y-3">
+              <div class="flex items-center gap-2 text-emerald-700 font-bold text-sm">
+                ${ICONS.cloud} 建立雲端備份快照
+              </div>
+              <p class="text-xs text-slate-600 leading-relaxed">
+                將目前完整資料庫打包存入雲端 <code class="px-1 py-0.5 bg-slate-100 rounded">/backups</code>（僅限系統管理員讀寫），方便隨時回溯還原。
+              </p>
+              <div class="flex gap-2 pt-1">
+                <input type="text" id="bk-note" value="${esc(state.bk.note)}" placeholder="快照備註（如：期中考前）" maxlength="50" class="flex-1 h-10 px-3 rounded-xl border border-slate-300 text-xs" />
+                <button type="button" id="bk-create-cloud" ${state.bk.loading ? 'disabled' : ''} class="px-4 h-10 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shrink-0 disabled:opacity-50">
+                  ${state.bk.loading ? '備份中…' : '立即備份'}
+                </button>
+              </div>
+            </section>
+          </div>
+
+          <!-- 雲端快照清單 -->
+          <section class="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
+            <div class="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
+              <h3 class="font-bold text-sm text-slate-900">雲端備份快照紀錄（${snaps.length}）</h3>
+              <button type="button" id="bk-refresh" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 text-xs text-slate-600 hover:bg-slate-50">${ICONS.refresh} 重新整理</button>
+            </div>
+            ${snaps.length === 0 ? `<div class="p-8 text-center text-sm text-slate-400">尚未建立任何雲端快照</div>` : `
+              <div class="overflow-x-auto">
+                <table class="w-full text-xs sm:text-sm border-collapse">
+                  <thead class="bg-slate-50 text-slate-600">
+                    <tr>
+                      <th class="px-3 py-2 text-left font-semibold border-b border-slate-200">建立時間</th>
+                      <th class="px-3 py-2 text-left font-semibold border-b border-slate-200">備註</th>
+                      <th class="px-3 py-2 text-left font-semibold border-b border-slate-200">內容統計</th>
+                      <th class="px-3 py-2 text-right font-semibold border-b border-slate-200">大小</th>
+                      <th class="px-3 py-2 text-left font-semibold border-b border-slate-200">建立者</th>
+                      <th class="px-3 py-2 text-right font-semibold border-b border-slate-200">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-slate-100">
+                    ${snaps.map(([id, m]) => `
+                      <tr class="hover:bg-slate-50">
+                        <td class="px-3 py-2 tabular-nums whitespace-nowrap font-medium text-slate-800">${esc(formatDateTimeTW(m.createdAt))}</td>
+                        <td class="px-3 py-2 text-slate-700">${esc(m.note || '手動快照')}</td>
+                        <td class="px-3 py-2 text-[11px] text-slate-500 whitespace-nowrap">
+                          班 ${m.stats?.classes ?? 0} · 生 ${m.stats?.students ?? 0} · 師 ${m.stats?.teachers ?? 0} · 天 ${m.stats?.dates ?? 0}
+                        </td>
+                        <td class="px-3 py-2 text-right tabular-nums text-xs text-slate-500 whitespace-nowrap">${esc(formatBytes(m.sizeBytes))}</td>
+                        <td class="px-3 py-2 text-xs font-mono text-slate-500">${esc(m.createdBy || '')}</td>
+                        <td class="px-3 py-2 text-right whitespace-nowrap space-x-1">
+                          <button type="button" data-bk-dl="${esc(id)}" class="px-2 py-1 rounded border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700">下載</button>
+                          <button type="button" data-bk-restore="${esc(id)}" class="px-2 py-1 rounded border border-amber-200 bg-amber-50 hover:bg-amber-100 text-xs font-semibold text-amber-800">還原</button>
+                          <button type="button" data-bk-del="${esc(id)}" class="px-2 py-1 rounded border border-rose-200 bg-rose-50 hover:bg-rose-100 text-xs font-semibold text-rose-700">刪除</button>
+                        </td>
+                      </tr>
+                    `).join('')}
+                  </tbody>
+                </table>
+              </div>
+            `}
+          </section>
+        </div>`;
+    }
+
+    async function fetchFullBackupObject() {
+      const [settingsSnap, classesSnap, rostersSnap, attendanceSnap] = await Promise.all([
+        db.ref('settings').once('value'),
+        db.ref('classes').once('value'),
+        db.ref('rosters').once('value'),
+        db.ref('attendance').once('value')
+      ]);
+      const data = {
+        settings: settingsSnap.val() || {},
+        classes: classesSnap.val() || {},
+        rosters: rostersSnap.val() || {},
+        attendance: attendanceSnap.val() || {}
+      };
+      let stuCount = 0;
+      Object.values(data.rosters).forEach(r => { stuCount += Object.keys(r || {}).length; });
+      const stats = {
+        classes: Object.keys(data.classes).length,
+        students: stuCount,
+        teachers: Object.keys(data.settings.teachers || {}).length,
+        dates: Object.keys(data.attendance).length
+      };
+      return {
+        meta: {
+          app: 'register',
+          version: APP_VERSION,
+          exportedAt: Date.now(),
+          exportedBy: state.user.email,
+          stats
+        },
+        data
+      };
+    }
+
+    function openRestoreModal(backupObj, sourceLabel) {
+      if (!backupObj || !backupObj.data || typeof backupObj.data !== 'object') {
+        toast('備份檔格式不正確（缺少 data 物件）', 'error');
+        return;
+      }
+      const d = backupObj.data;
+      let stuCount = 0;
+      Object.values(d.rosters || {}).forEach(r => { stuCount += Object.keys(r || {}).length; });
+      const stats = {
+        classes: Object.keys(d.classes || {}).length,
+        students: stuCount,
+        teachers: Object.keys(d.settings?.teachers || {}).length,
+        dates: Object.keys(d.attendance || {}).length
+      };
+
+      openModal({
+        title: `確認還原備份（${sourceLabel}）`,
+        bodyHtml: `
+          <div class="space-y-3 text-xs sm:text-sm">
+            <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-1">
+              <div><span class="text-slate-500">備份時間：</span><strong>${esc(formatDateTimeTW(backupObj.meta?.exportedAt))}</strong></div>
+              <div><span class="text-slate-500">匯出者：</span>${esc(backupObj.meta?.exportedBy || '未知')}</div>
+              <div><span class="text-slate-500">內容統計：</span>班級 ${stats.classes} · 學生 ${stats.students} · 教師 ${stats.teachers} · 點名天數 ${stats.dates}</div>
+            </div>
+            <div class="space-y-2">
+              <label class="flex items-start gap-2 p-2.5 rounded-xl border border-slate-200 cursor-pointer">
+                <input type="radio" name="r-mode" value="merge" checked class="mt-0.5 text-indigo-600" />
+                <span><strong>合併還原（安全）</strong>：將備份中的資料覆寫/補回至現有資料庫，保留備份後新增的其它資料。</span>
+              </label>
+              <label class="flex items-start gap-2 p-2.5 rounded-xl border border-rose-200 bg-rose-50/40 cursor-pointer">
+                <input type="radio" name="r-mode" value="replace" class="mt-0.5 text-rose-600" />
+                <span><strong>完整覆蓋（危險）</strong>：清空現有節點後以備份檔完全取代。</span>
+              </label>
+            </div>
+            <div id="r-confirm-wrap" class="hidden">
+              <label class="block text-xs font-semibold text-rose-700 mb-1">請輸入大寫 <code class="px-1 bg-rose-100 rounded">RESTORE</code> 以確認完整覆蓋：</label>
+              <input type="text" id="r-confirm-text" class="w-full h-9 px-3 rounded-lg border border-rose-300 font-mono text-sm" />
+            </div>
+            <label class="inline-flex items-center gap-2 text-xs text-slate-700">
+              <input type="checkbox" id="r-inc-teachers" checked class="rounded border-slate-300 text-indigo-600" />
+              一併還原教師白名單與系統設定
+            </label>
+          </div>`,
+        footerHtml: `
+          <button type="button" data-modal-close class="px-4 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold">取消</button>
+          <button type="button" id="r-do-btn" class="px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold">執行還原</button>`,
+        onBind: (root) => {
+          const wrap = root.querySelector('#r-confirm-wrap');
+          root.querySelectorAll('input[name="r-mode"]').forEach(r => {
+            r.onchange = () => { wrap.classList.toggle('hidden', r.value !== 'replace'); };
+          });
+          const doBtn = root.querySelector('#r-do-btn');
+          doBtn.onclick = async () => {
+            const mode = root.querySelector('input[name="r-mode"]:checked').value;
+            const incSettings = root.querySelector('#r-inc-teachers').checked;
+            if (mode === 'replace' && root.querySelector('#r-confirm-text').value.trim() !== 'RESTORE') {
+              toast('完整覆蓋需輸入 RESTORE 確認', 'warn');
+              return;
+            }
+            doBtn.disabled = true;
+            doBtn.textContent = '還原中…';
+            try {
+              const targetNodes = ['classes', 'rosters', 'attendance'];
+              if (incSettings) targetNodes.push('settings');
+
+              if (mode === 'replace') {
+                await Promise.all(targetNodes.map(n => db.ref(n).set(d[n] || null)));
+              } else {
+                const updates = {};
+                if (incSettings && d.settings?.config) updates['settings/config'] = d.settings.config;
+                if (incSettings && d.settings?.teachers) {
+                  Object.entries(d.settings.teachers).forEach(([k, v]) => { updates[`settings/teachers/${k}`] = v; });
+                }
+                Object.entries(d.classes || {}).forEach(([k, v]) => { updates[`classes/${k}`] = v; });
+                Object.entries(d.rosters || {}).forEach(([cid, rObj]) => {
+                  Object.entries(rObj || {}).forEach(([sid, sObj]) => { updates[`rosters/${cid}/${sid}`] = sObj; });
+                });
+                Object.entries(d.attendance || {}).forEach(([dt, dayObj]) => {
+                  Object.entries(dayObj || {}).forEach(([cid, pObj]) => {
+                    Object.entries(pObj || {}).forEach(([pid, rec]) => {
+                      updates[`attendance/${dt}/${cid}/${pid}`] = rec;
+                    });
+                  });
+                });
+                const entries = Object.entries(updates);
+                for (let i = 0; i < entries.length; i += 400) {
+                  await db.ref().update(Object.fromEntries(entries.slice(i, i + 400)));
+                }
+              }
+
+              state.rosters = {};
+              await loadCoreData();
+              toast('備份還原完成！', 'success');
+              closeModal();
+              render();
+            } catch (err) {
+              console.error(err);
+              toast(`還原失敗：${err.message || err.code}`, 'error');
+              doBtn.disabled = false;
+              doBtn.textContent = '執行還原';
+            }
+          };
+        }
+      });
+    }
+
+    function bindBackupsEvents() {
+      const noteEl = document.getElementById('bk-note');
+      if (noteEl) noteEl.oninput = () => { state.bk.note = noteEl.value; };
+
+      document.getElementById('bk-dl-local').onclick = async () => {
+        try {
+          toast('正在打包完整資料庫…', 'info');
+          const obj = await fetchFullBackupObject();
+          const ts = new Date().toISOString().slice(0, 16).replace('T', '_').replace(':', '');
+          downloadFile(JSON.stringify(obj, null, 2), `register-backup-${ts}.json`, 'application/json;charset=utf-8');
+          toast('已下載 JSON 備份檔', 'success');
+        } catch (err) {
+          toast(`備份失敗：${err.message || err.code}`, 'error');
+        }
+      };
+
+      document.getElementById('bk-file-input').onchange = (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          try {
+            const parsed = JSON.parse(String(reader.result || ''));
+            openRestoreModal(parsed, file.name);
+          } catch {
+            toast('JSON 解析失敗，請確認檔案未損毀', 'error');
+          }
+          e.target.value = '';
+        };
+        reader.readAsText(file, 'utf-8');
+      };
+
+      document.getElementById('bk-create-cloud').onclick = async () => {
+        state.bk.loading = true;
+        render();
+        try {
+          const obj = await fetchFullBackupObject();
+          const payload = JSON.stringify(obj);
+          const sizeBytes = new Blob([payload]).size;
+          const id = `bk_${Date.now()}`;
+          const meta = {
+            createdAt: obj.meta.exportedAt,
+            createdBy: state.user.email,
+            note: state.bk.note.trim() || '手動快照',
+            sizeBytes,
+            stats: obj.meta.stats
+          };
+          await Promise.all([
+            db.ref(`backups_meta/${id}`).set(meta),
+            db.ref(`backups/${id}`).set({ createdAt: meta.createdAt, createdBy: meta.createdBy, payload })
+          ]);
+          state.backupsMeta[id] = meta;
+          state.bk.note = '';
+          toast('已建立雲端備份快照', 'success');
+        } catch (err) {
+          toast(`建立快照失敗：${err.message || err.code}`, 'error');
+        } finally {
+          state.bk.loading = false;
+          render();
+        }
+      };
+
+      document.getElementById('bk-refresh').onclick = async () => {
+        const snap = await db.ref('backups_meta').orderByChild('createdAt').once('value');
+        state.backupsMeta = snap.val() || {};
+        toast('已更新快照清單', 'success');
+        render();
+      };
+
+      document.querySelectorAll('[data-bk-dl]').forEach(btn => {
+        btn.onclick = async () => {
+          const id = btn.getAttribute('data-bk-dl');
+          try {
+            const snap = await db.ref(`backups/${id}/payload`).once('value');
+            const payload = snap.val();
+            if (!payload) { toast('找不到該快照內容', 'error'); return; }
+            const pretty = JSON.stringify(JSON.parse(payload), null, 2);
+            downloadFile(pretty, `register-snapshot-${id}.json`, 'application/json;charset=utf-8');
+          } catch (err) {
+            toast(`下載失敗：${err.message || err.code}`, 'error');
+          }
+        };
+      });
+
+      document.querySelectorAll('[data-bk-restore]').forEach(btn => {
+        btn.onclick = async () => {
+          const id = btn.getAttribute('data-bk-restore');
+          try {
+            const snap = await db.ref(`backups/${id}/payload`).once('value');
+            const payload = snap.val();
+            if (!payload) { toast('找不到該快照內容', 'error'); return; }
+            openRestoreModal(JSON.parse(payload), `雲端快照 ${id}`);
+          } catch (err) {
+            toast(`讀取快照失敗：${err.message || err.code}`, 'error');
+          }
+        };
+      });
+
+      document.querySelectorAll('[data-bk-del]').forEach(btn => {
+        btn.onclick = async () => {
+          const id = btn.getAttribute('data-bk-del');
+          if (!(await confirmModal('確定要刪除此筆雲端備份快照嗎？刪除後無法復原。', { confirmText: '刪除快照', danger: true }))) return;
+          await Promise.all([
+            db.ref(`backups_meta/${id}`).remove(),
+            db.ref(`backups/${id}`).remove()
+          ]);
+          delete state.backupsMeta[id];
+          toast('已刪除雲端快照', 'success');
+          render();
+        };
+      });
+    }
+
+    // 離開前提醒未儲存
+    window.addEventListener('beforeunload', (e) => {
+      if (state.att.dirty) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    });
+
+    // 啟動
+    initFirebase();
+  })();
+  </script>
+</body>
+</html>
