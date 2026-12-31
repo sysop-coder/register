@@ -299,13 +299,17 @@
       appId: "1:899707870449:web:382bc79aff807abedd1d50"
     };
 
+    // 跨系統唯讀 SDK 與公開摘要 REST 網址
+    const ROSTER_API_URL = 'https://sysop-coder.github.io/register/roster-api.js';
+    const PUBLIC_SUMMARY_URL = `${FALLBACK_FIREBASE_CONFIG.databaseURL}/public_roster_summary.json`;
+
     // 固定超級管理員帳號（須與 database.rules.json 完全一致，防止誤刪鎖死）
     const SUPER_ADMIN_EMAILS = [
       'sysop@mail.ftjh.tc.edu.tw',
       'cjh123@gmail.com'
     ];
 
-    const APP_VERSION = '2.0.1';
+    const APP_VERSION = '2.1.0';
     const MAX_WEEKS = 22;
     const MIN_SEATS_GRID = 35; // 點名表與名冊微調格預設至少 35 號
     const PRINT_CONFIRM_THRESHOLD = 160; // 超過此頁數提醒分批列印
@@ -948,19 +952,20 @@
       connected: true,
       authLoading: true,
       user: null,
-      role: null, // 'admin' | 'operator' | 'unverified' | 'denied' | 'disabled'
+      role: null, // 'admin' | 'operator' | 'reader' | 'unverified' | 'denied' | 'disabled'
       profile: null,
       tab: 'print', // 'print' | 'preview' | 'roster' | 'holidays' | 'system'
 
       // 雲端資料快取
       settings: JSON.parse(JSON.stringify(DEFAULT_SETTINGS)),
-      whitelist: {},   // { emailKey: { email, role, enabled, name, updatedAt } }
-      rosters: {},     // 當前學期 { classKey: { grade, cls, seats: { '1': { name, displayName } } } }
-      timetables: {},  // 當前學期 { classKey: { '1': { '1': '國文', ... }, ... } }
-      holidays: {},    // 當前學期 { holidayId: { date, label, type, updatedAt, updatedBy } }
-      snapshots: {},   // { snapId: { createdAt, createdBy, semId, reason, classCount, studentCount, data } }
-      logs: {},        // { logId: { action, detail, actorEmail, actorRole, actorName, createdAt } }
-      backupsMeta: {}, // { bkId: { createdAt, createdBy, note, sizeBytes, stats } }
+      whitelist: {},         // { emailKey: { email, role, enabled, name, updatedAt } }
+      rosters: {},           // 當前學期 { classKey: { grade, cls, seats: { '1': { name, displayName } } } }
+      timetables: {},        // 當前學期 { classKey: { '1': { '1': '國文', ... }, ... } }
+      holidays: {},          // 當前學期 { holidayId: { date, label, type, updatedAt, updatedBy } }
+      snapshots: {},         // { snapId: { createdAt, createdBy, semId, reason, classCount, studentCount, data } }
+      logs: {},              // { logId: { action, detail, actorEmail, actorRole, actorName, createdAt } }
+      backupsMeta: {},       // { bkId: { createdAt, createdBy, note, sizeBytes, stats } }
+      publicSummaryMeta: null, // { updatedAt, semesterId, totalClasses, totalStudents }
 
       // 分頁一：列印設定
       pr: {
@@ -1002,7 +1007,8 @@
         newSemStart: '2027-08-30',
         copyRoster: true,
         bkNote: '',
-        bkLoading: false
+        bkLoading: false,
+        publishingSummary: false
       },
 
       // ispace campus-api.js 即時與同步狀態
@@ -1022,7 +1028,7 @@
     let db = null;
 
     // =========================================================================
-    // 4. 衍生資料與輔助查詢
+    // 4. 衍生資料與輔助查詢（含公開統計摘要同步）
     // =========================================================================
     function getActiveSem() {
       const id = state.settings.activeSemesterId || '115-2';
@@ -1076,6 +1082,91 @@
         }
       });
       return maxSeat;
+    }
+
+    // 建構「僅當前學期、完全不含個資」之公開統計摘要物件
+    function buildPublicRosterSummary(settingsObj, rosterObj) {
+      const semId = settingsObj.activeSemesterId || '115-2';
+      const sem = (settingsObj.semesters && settingsObj.semesters[semId]) || {
+        id: semId, year: 115, term: 2, startDate: ''
+      };
+      const grades = {};
+      const classes = {};
+      let totalClasses = 0;
+      let totalStudents = 0;
+
+      Object.entries(rosterObj || {}).forEach(([ck, c]) => {
+        if (!c || !c.grade || !c.cls) return;
+        const grade = Number(c.grade);
+        const cls = Number(c.cls);
+        if (!Number.isFinite(grade) || !Number.isFinite(cls)) return;
+
+        let studentCount = 0;
+        let maxSeat = 0;
+        Object.entries(c.seats || {}).forEach(([seatStr, stu]) => {
+          if (stu && String(stu.name || '').trim() !== '') {
+            studentCount++;
+            const sNum = Number(seatStr);
+            if (Number.isFinite(sNum) && sNum > maxSeat) maxSeat = sNum;
+          }
+        });
+        const emptyCount = Math.max(0, maxSeat - studentCount);
+
+        // 僅寫入統計欄位，禁止包含 seats、name、displayName 或具體 emptySeats
+        classes[ck] = { grade, cls, studentCount, maxSeat, emptyCount };
+
+        const gKey = String(grade);
+        if (!grades[gKey]) grades[gKey] = { grade, classCount: 0, studentCount: 0 };
+        grades[gKey].classCount++;
+        grades[gKey].studentCount += studentCount;
+
+        totalClasses++;
+        totalStudents += studentCount;
+      });
+
+      const payload = {
+        schoolName: String(settingsObj.schoolName || DEFAULT_SETTINGS.schoolName),
+        semesterId: String(semId),
+        year: Number(sem.year) || 0,
+        term: Number(sem.term) || 0,
+        totalClasses,
+        totalStudents,
+        updatedAt: Date.now()
+      };
+      if (sem.startDate) payload.startDate = String(sem.startDate);
+      if (Object.keys(grades).length > 0) payload.grades = grades;
+      if (Object.keys(classes).length > 0) payload.classes = classes;
+      return payload;
+    }
+
+    async function syncPublicRosterSummary({ silent = true, reason = '' } = {}) {
+      if (state.role !== 'admin' || !db) return null;
+      try {
+        const summary = buildPublicRosterSummary(state.settings, state.rosters);
+        await db.ref('public_roster_summary').set(summary);
+        state.publicSummaryMeta = {
+          updatedAt: summary.updatedAt,
+          semesterId: summary.semesterId,
+          totalClasses: summary.totalClasses,
+          totalStudents: summary.totalStudents
+        };
+        if (!silent) {
+          await addLog(
+            '發布公開統計摘要',
+            `${summary.semesterId} · ${summary.totalClasses} 班、${summary.totalStudents} 人${reason ? `（${reason}）` : ''}`
+          );
+          toast(`已發布公開統計摘要（${summary.semesterId}：${summary.totalClasses} 班 / ${summary.totalStudents} 人）`, 'success');
+        }
+        return summary;
+      } catch (err) {
+        console.error('syncPublicRosterSummary failed:', err);
+        if (!silent) {
+          toast(`發布公開統計摘要失敗：${err.message || err.code}（請確認已發佈新版 database.rules.json）`, 'error');
+        } else {
+          toast('資料已儲存，但自動同步公開統計摘要失敗（請確認已發佈新版規則並至系統設定手動重發）', 'warn');
+        }
+        return null;
+      }
     }
 
     function getTargetClassesForPrint() {
@@ -1153,7 +1244,10 @@
     }
 
     function getRoleLabel(role) {
-      return role === 'admin' ? '管理員' : role === 'operator' ? '列印操作員' : '未授權';
+      if (role === 'admin') return '管理員';
+      if (role === 'operator') return '列印操作員';
+      if (role === 'reader') return '唯讀查詢員';
+      return '未授權';
     }
 
     function getActorName() {
@@ -1249,7 +1343,24 @@
             render();
             return;
           }
-          state.role = row.role === 'admin' ? 'admin' : 'operator';
+          if (row.role === 'admin') {
+            state.role = 'admin';
+          } else if (row.role === 'operator') {
+            state.role = 'operator';
+          } else if (row.role === 'reader') {
+            // 明確辨識跨系統唯讀查詢員，不誤判為列印操作員
+            state.role = 'reader';
+            state.profile = row;
+            state.authLoading = false;
+            render();
+            return;
+          } else {
+            state.role = 'denied';
+            state.profile = row;
+            state.authLoading = false;
+            render();
+            return;
+          }
           state.profile = row;
         } catch (err) {
           console.error(err);
@@ -1295,6 +1406,7 @@
             };
           });
           await db.ref().update(initUpdates);
+          await syncPublicRosterSummary({ silent: true });
         }
       }
 
@@ -1306,11 +1418,12 @@
       state.pr.pickDate = addDaysYMD(week1Mon, (state.pr.weekStart - 1) * 7);
 
       if (state.role === 'admin') {
-        const [wlSnap, snSnap, lgSnap, bmSnap] = await Promise.all([
+        const [wlSnap, snSnap, lgSnap, bmSnap, pubSnap] = await Promise.all([
           db.ref('attendance/whitelist').once('value'),
           db.ref('attendance/snapshots').once('value'),
           db.ref('attendance/logs').orderByChild('createdAt').limitToLast(60).once('value'),
-          db.ref('backups_meta').orderByChild('createdAt').once('value')
+          db.ref('backups_meta').orderByChild('createdAt').once('value'),
+          db.ref('public_roster_summary').once('value').catch(() => null)
         ]);
         state.whitelist = wlSnap.val() || {};
         // 確保畫面上一定呈現兩位固定管理員
@@ -1323,6 +1436,13 @@
         state.snapshots = snSnap.val() || {};
         state.logs = lgSnap.val() || {};
         state.backupsMeta = bmSnap.val() || {};
+        const pubVal = pubSnap && pubSnap.val();
+        state.publicSummaryMeta = pubVal && typeof pubVal === 'object' ? {
+          updatedAt: pubVal.updatedAt || 0,
+          semesterId: pubVal.semesterId || '',
+          totalClasses: Number(pubVal.totalClasses) || 0,
+          totalStudents: Number(pubVal.totalStudents) || 0
+        } : null;
       }
 
       document.title = `${state.settings.schoolName} · 點名表列印系統`;
@@ -1436,11 +1556,14 @@
       try {
         await auth.signInWithPopup(provider);
       } catch (err) {
-        if (err && (err.code === 'auth/popup-blocked' || err.code === 'auth/operation-not-supported-in-this-environment')) {
+        const code = err && err.code;
+        if (code === 'auth/operation-not-supported-in-this-environment') {
+          toast('目前預覽或本機檔案環境不支援 Google 登入，請改用 GitHub Pages 網址開啟', 'error');
+        } else if (code === 'auth/popup-blocked') {
           toast('彈出視窗被擋下，改採重新導向登入…', 'info');
           try { await auth.signInWithRedirect(provider); } catch (e2) { toast(`登入失敗：${e2.message}`, 'error'); }
-        } else if (err && err.code !== 'auth/popup-closed-by-user' && err.code !== 'auth/cancelled-popup-request') {
-          toast(`登入失敗：${err.message || err.code}`, 'error');
+        } else if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
+          toast(`登入失敗：${err.message || code}`, 'error');
         }
       }
     }
@@ -1469,7 +1592,7 @@
         bindLoginEvents();
         return;
       }
-      if (['unverified', 'denied', 'disabled'].includes(state.role)) {
+      if (['unverified', 'denied', 'disabled', 'reader'].includes(state.role)) {
         app.innerHTML = renderBlockedScreen();
         bindBlockedEvents();
         return;
@@ -1559,6 +1682,7 @@
       const info = {
         unverified: { title: 'Email 尚未驗證', desc: '請先完成 Google 帳號信箱驗證再登入。', cls: 'bg-amber-100 text-amber-800' },
         disabled: { title: '帳號權限已停用', desc: '此帳號已在白名單中被設為停用，請洽系統管理員恢復。', cls: 'bg-slate-200 text-slate-700' },
+        reader: { title: '此帳號為跨系統唯讀查詢員', desc: '您的帳號僅授權於其他校務系統唯讀查詢學生名冊（與校名／學期基本設定），無法操作點名表列印、假日設定或管理後台。如需列印權限，請洽系統管理員調整角色。', cls: 'bg-sky-100 text-sky-800' },
         denied: { title: '尚未加入白名單', desc: '您的 Google 帳號尚未開通點名表列印系統權限。請將下方 Email 提供給管理員加入白名單。', cls: 'bg-rose-100 text-rose-700' }
       }[state.role];
       return `
@@ -2674,7 +2798,7 @@
             <section class="bg-white border border-slate-200 rounded-2xl p-5 space-y-3 shadow-sm">
               <h2 class="font-bold text-slate-900 text-sm sm:text-base">Excel 匯入名冊（每學期重新上傳）</h2>
               <p class="text-xs text-slate-500 leading-relaxed">
-                欄位需為 <strong>年級 / 班級 / 座號 / 姓名</strong>。匯入前先預覽檢查（總人數、班級數、重複座號、缺號），確認後才取代，取代前<strong>自動快照舊名冊</strong>。長姓名顯示姓名自動取中文部分。
+                欄位需為 <strong>年級 / 班級 / 座號 / 姓名</strong>。匯入前先預覽檢查（總人數、班級數、重複座號、缺號），確認後才取代，取代前<strong>自動快照舊名冊</strong>，並自動同步更新公開統計摘要。長姓名顯示姓名自動取中文部分。
               </p>
               <div class="flex flex-wrap gap-2.5 pt-1">
                 <label class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-sm font-medium text-slate-700 cursor-pointer transition">
@@ -2719,6 +2843,7 @@
           const semId = state.settings.activeSemesterId;
           await db.ref(`attendance/rosters/${semId}/${ck}`).remove();
           delete state.rosters[ck];
+          await syncPublicRosterSummary({ silent: true });
           await addLog('刪除班級', `${semId} · ${c.grade}年${c.cls}班`);
           syncSelectionDefaults();
           toast('已刪除班級', 'success');
@@ -2777,6 +2902,7 @@
             state.rosters[ck] = obj;
             state.rm.selectedGrade = g;
             state.rm.selectedClassKey = ck;
+            await syncPublicRosterSummary({ silent: true });
             toast(`已建立 ${g}年${c}班`, 'success');
             closeModal();
             render();
@@ -2816,6 +2942,7 @@
             clearBtn.onclick = async () => {
               await db.ref(refPath).remove();
               if (clsObj.seats) delete clsObj.seats[String(seatNum)];
+              await syncPublicRosterSummary({ silent: true });
               await addLog('名冊轉出', `${clsObj.grade}年${clsObj.cls}班 ${seatNum}號（原：${stu.name}）`);
               toast(`已將 ${seatNum} 號清除為空號`, 'success');
               closeModal();
@@ -2828,6 +2955,7 @@
             if (!nm) {
               await db.ref(refPath).remove();
               if (clsObj.seats) delete clsObj.seats[String(seatNum)];
+              await syncPublicRosterSummary({ silent: true });
               toast(`已將 ${seatNum} 號設為空號`, 'success');
             } else {
               const payload = { name: nm };
@@ -2836,6 +2964,7 @@
               await db.ref(refPath).set(payload);
               if (!clsObj.seats) clsObj.seats = {};
               clsObj.seats[String(seatNum)] = payload;
+              await syncPublicRosterSummary({ silent: true });
               await addLog('名冊微調', `${clsObj.grade}年${clsObj.cls}班 ${seatNum}號 → ${nm}${autoDp ? `（印：${autoDp}）` : ''}`);
               toast(`已更新 ${seatNum} 號`, 'success');
             }
@@ -2980,7 +3109,7 @@
             ${dupes.length > 0 ? `<div class="bg-rose-50 border border-rose-200 rounded-xl p-3 text-xs text-rose-800 space-y-1"><strong>發現重複座號（後列將覆寫前列）：</strong><div>${dupes.slice(0, 12).map(esc).join('、')}${dupes.length > 12 ? ` …等 ${dupes.length} 筆` : ''}</div></div>` : ''}
             ${missingSummary.length > 0 ? `<div class="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs text-amber-900 space-y-1 max-h-28 overflow-y-auto"><strong>偵測到空號/缺號（列印時保留空白列）：</strong><div>${missingSummary.map(esc).join('<br/>')}</div></div>` : ''}
             ${autoShortNames.length > 0 ? `<div class="bg-sky-50 border border-sky-200 rounded-xl p-3 text-xs text-sky-900 space-y-1 max-h-28 overflow-y-auto"><strong>已自動取中文部分作為列印顯示姓名（${autoShortNames.length} 人）：</strong><div>${autoShortNames.slice(0, 10).map(esc).join('<br/>')}${autoShortNames.length > 10 ? '<br/>…' : ''}</div></div>` : ''}
-            <p class="text-xs text-slate-500">按下「確認取代名冊」後，系統會先將目前學期的舊名冊<strong>自動建立快照</strong>，再以這份新名冊完整取代。</p>
+            <p class="text-xs text-slate-500">按下「確認取代名冊」後，系統會先將目前學期的舊名冊<strong>自動建立快照</strong>，再以這份新名冊完整取代，並自動同步更新公開統計摘要。</p>
           </div>`,
         footerHtml: `
           <button type="button" data-modal-close class="px-4 py-2 rounded-lg border border-slate-300 bg-white text-xs font-medium">取消</button>
@@ -2999,6 +3128,7 @@
               await db.ref(`attendance/rosters/${semId}`).set(nextRosters);
               state.rosters = nextRosters;
               syncSelectionDefaults();
+              await syncPublicRosterSummary({ silent: true });
               await addLog('匯入名冊', `${semId} · ${classEntries.length} 班、${total} 人（${sourceName}）`);
               toast(`成功匯入 ${classEntries.length} 班、共 ${total} 名學生`, 'success');
               closeModal();
@@ -3151,9 +3281,12 @@
         .sort((a, b) => (b.year - a.year) || (b.term - a.term));
       const newPeriod = getSemesterPeriod(state.sys.newSemYear, state.sys.newSemTerm);
 
+      const roleOrder = { admin: 0, operator: 1, reader: 2 };
       const wlEntries = Object.entries(state.whitelist || {})
         .sort(([, a], [, b]) => {
-          if (a.role !== b.role) return a.role === 'admin' ? -1 : 1;
+          const ra = roleOrder[a.role] ?? 9;
+          const rb = roleOrder[b.role] ?? 9;
+          if (ra !== rb) return ra - rb;
           return String(a.email || '').localeCompare(String(b.email || ''));
         });
 
@@ -3172,6 +3305,10 @@
       const ttCount = Object.keys(state.timetables || {}).length;
       const syncMeta = (state.settings.ispaceSync || {})[sem.id];
       const hasLegacyAbbr = !!((state.settings.subjectAbbr || {})['英閱讀'] && !(state.settings.subjectAbbr || {})['英閱繪']);
+
+      const rStats = getRosterStats();
+      const pubMeta = state.publicSummaryMeta;
+      const pubInSync = !!(pubMeta && pubMeta.semesterId === sem.id && pubMeta.totalClasses === rStats.classCount && pubMeta.totalStudents === rStats.studentCount);
 
       return `
         <div class="space-y-4 anim-in">
@@ -3243,29 +3380,39 @@
             </div>
           </section>
 
-          <!-- 2. 白名單管理 -->
+          <!-- 2. 白名單管理（支援管理員 / 列印操作員 / 唯讀查詢員） -->
           <section class="bg-white border border-slate-200 rounded-2xl p-5 space-y-4 shadow-sm">
             <div>
               <h2 class="font-bold text-slate-900 text-sm sm:text-base">白名單管理</h2>
-              <p class="text-xs text-slate-500 mt-1">
-                存於 Firebase <code class="px-1 py-0.5 bg-slate-100 rounded">/attendance/whitelist</code>，以 Google 登入 email 判斷角色。名冊異動集中在管理員，學務處同仁以列印操作員加入。
+              <p class="text-xs text-slate-500 mt-1 leading-relaxed">
+                存於 Firebase <code class="px-1 py-0.5 bg-slate-100 rounded">/attendance/whitelist</code>，以 Google 登入 email 判斷角色：
+                <strong>管理員</strong>（全部讀寫）、<strong>列印操作員</strong>（列印／改假日）、<strong>唯讀查詢員（reader）</strong>（僅限跨系統唯讀查詢名冊與校名／學期基本設定，不可登入本後台操作）。
               </p>
             </div>
             <div class="divide-y divide-slate-100">
               ${wlEntries.map(([eKey, w]) => {
                 const isSuper = isSuperAdmin(w.email);
+                const badgeCls = w.role === 'admin'
+                  ? 'bg-forest-100 text-forest-800'
+                  : w.role === 'reader'
+                    ? 'bg-sky-100 text-sky-800'
+                    : 'bg-slate-100 text-slate-700';
                 return `<div class="py-3 flex flex-wrap items-center justify-between gap-2">
                   <div class="flex flex-wrap items-center gap-2">
                     <span class="font-mono text-sm font-medium text-slate-900">${esc(w.email)}</span>
-                    <span class="px-2 py-0.5 rounded-full text-xs font-medium ${w.role === 'admin' ? 'bg-forest-100 text-forest-800' : 'bg-slate-100 text-slate-700'}">
-                      ${w.role === 'admin' ? '管理員' : '列印操作員'}
+                    <span class="px-2 py-0.5 rounded-full text-xs font-medium ${badgeCls}">
+                      ${esc(getRoleLabel(w.role))}
                     </span>
                     <span class="text-xs ${w.enabled ? 'text-emerald-700' : 'text-rose-600'}">${w.enabled ? '啟用中' : '已停用'}</span>
                     ${isSuper ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">固定管理員</span>` : ''}
                   </div>
-                  <div class="flex flex-wrap gap-1.5">
+                  <div class="flex flex-wrap items-center gap-1.5">
                     ${isSuper ? `<span class="text-xs text-slate-400 px-2 py-1">受安全規則保護</span>` : `
-                      <button type="button" data-wl-role="${esc(eKey)}" class="px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-medium">${w.role === 'admin' ? '改為列印操作員' : '改為管理員'}</button>
+                      <select data-wl-role="${esc(eKey)}" class="h-8 px-2 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-700">
+                        <option value="admin" ${w.role === 'admin' ? 'selected' : ''}>管理員</option>
+                        <option value="operator" ${w.role === 'operator' ? 'selected' : ''}>列印操作員</option>
+                        <option value="reader" ${w.role === 'reader' ? 'selected' : ''}>唯讀查詢員</option>
+                      </select>
                       <button type="button" data-wl-toggle="${esc(eKey)}" class="px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-medium">${w.enabled ? '停用' : '啟用'}</button>
                       <button type="button" data-wl-del="${esc(eKey)}" class="px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-rose-50 hover:text-rose-700 text-xs font-medium">刪除</button>
                     `}
@@ -3282,6 +3429,7 @@
                 <label class="block text-xs text-slate-500 mb-1">角色</label>
                 <select id="wl-new-role" class="h-10 px-3 rounded-xl border border-slate-300 bg-white text-sm">
                   <option value="operator">列印操作員</option>
+                  <option value="reader">唯讀查詢員（僅查名冊）</option>
                   <option value="admin">管理員</option>
                 </select>
               </div>
@@ -3289,7 +3437,56 @@
             </div>
           </section>
 
-          <!-- 3. 科目簡稱對照表 -->
+          <!-- 3. 跨系統名冊分享與公開統計摘要（方案 B 雙層分流） -->
+          <section class="bg-white border border-slate-200 rounded-2xl p-5 space-y-3.5 shadow-sm">
+            <div class="flex flex-wrap items-start justify-between gap-3">
+              <div class="space-y-1">
+                <h2 class="font-bold text-slate-900 text-sm sm:text-base">跨系統名冊分享與公開統計摘要</h2>
+                <p class="text-xs text-slate-500 leading-relaxed">
+                  <strong>第 1 層（免登入公開）</strong>：每次異動名冊或學期設定會自動將「<strong>當前學期</strong>」各班人數統計同步至 <code class="px-1 py-0.5 bg-slate-100 rounded">/public_roster_summary</code>（不含學生姓名與具體空號座號）。<br/>
+                  <strong>第 2 層（授權唯讀）</strong>：其他 GitHub Pages 網頁引入 <code class="px-1 py-0.5 bg-slate-100 rounded">roster-api.js</code>，經白名單驗證後可唯讀完整名冊。
+                </p>
+              </div>
+              <button type="button" id="sys-publish-summary" ${state.sys.publishingSummary ? 'disabled' : ''} class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-forest-700 hover:bg-forest-800 text-white text-xs font-semibold shadow-sm disabled:opacity-50 shrink-0">
+                ${ICONS.refresh} ${state.sys.publishingSummary ? '發布中…' : '重新發布公開統計摘要'}
+              </button>
+            </div>
+
+            <div class="bg-slate-50 border border-slate-200 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+              ${pubMeta ? `
+                <div class="space-y-0.5 text-slate-700 tabular-nums">
+                  <div>
+                    目前公開摘要：<strong>${esc(pubMeta.semesterId)}</strong> · <strong>${pubMeta.totalClasses}</strong> 班 · <strong>${pubMeta.totalStudents}</strong> 人
+                    <span class="ml-1.5 px-2 py-0.5 rounded-full text-[11px] font-semibold ${pubInSync ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}">
+                      ${pubInSync ? '與當前名冊一致' : '待更新（請重新發布）'}
+                    </span>
+                  </div>
+                  <div class="text-slate-500">最後發布時間：${esc(formatDateTimeTW(pubMeta.updatedAt))}</div>
+                </div>
+              ` : `
+                <div class="text-amber-800 font-medium">尚未發布公開統計摘要（請先發佈新版 database.rules.json 後，點擊右上角按鈕完成首次發布）</div>
+              `}
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs">
+              <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-1.5">
+                <div class="font-semibold text-slate-700">共用唯讀 SDK（roster-api.js）</div>
+                <div class="flex items-center gap-2">
+                  <code class="flex-1 truncate font-mono text-[11px] text-slate-600 bg-white border border-slate-200 rounded-lg px-2 py-1">${esc(ROSTER_API_URL)}</code>
+                  <button type="button" id="sys-copy-api-url" class="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 font-medium">${ICONS.copy} 複製</button>
+                </div>
+              </div>
+              <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-1.5">
+                <div class="font-semibold text-slate-700">公開統計摘要 REST 端點（免登入 JSON）</div>
+                <div class="flex items-center gap-2">
+                  <code class="flex-1 truncate font-mono text-[11px] text-slate-600 bg-white border border-slate-200 rounded-lg px-2 py-1">${esc(PUBLIC_SUMMARY_URL)}</code>
+                  <button type="button" id="sys-copy-summary-url" class="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 font-medium">${ICONS.copy} 複製</button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- 4. 科目簡稱對照表 -->
           <section class="bg-white border border-slate-200 rounded-2xl p-5 space-y-4 shadow-sm">
             <div>
               <h2 class="font-bold text-slate-900 text-sm sm:text-base">科目簡稱對照表</h2>
@@ -3322,7 +3519,7 @@
             </div>
           </section>
 
-          <!-- 4. 全校課表 / 配課匯入與 ispace 同步快照 -->
+          <!-- 5. 全校課表 / 配課匯入與 ispace 同步快照 -->
           <section class="bg-white border border-slate-200 rounded-2xl p-5 space-y-3 shadow-sm">
             <div class="flex flex-wrap items-start justify-between gap-3">
               <div class="space-y-1">
@@ -3351,7 +3548,7 @@
             </div>
           </section>
 
-          <!-- 5. 造字顯示測試 -->
+          <!-- 6. 造字顯示測試 -->
           <section class="bg-white border border-slate-200 rounded-2xl p-5 space-y-3 shadow-sm">
             <div>
               <h2 class="font-bold text-slate-900 text-sm sm:text-base">造字顯示測試</h2>
@@ -3367,7 +3564,7 @@
             <p class="text-xs text-slate-500">上方四格若顯示為空白或方框（□），代表此裝置缺少造字字型。</p>
           </section>
 
-          <!-- 6. 名冊快照（匯入覆寫前自動保存） -->
+          <!-- 7. 名冊快照（匯入覆寫前自動保存） -->
           <section class="bg-white border border-slate-200 rounded-2xl p-5 space-y-3 shadow-sm">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <h2 class="font-bold text-slate-900 text-sm sm:text-base">名冊快照（匯入覆寫前自動保存）</h2>
@@ -3392,7 +3589,7 @@
             `}
           </section>
 
-          <!-- 7. 完整 JSON 備份與還原（本機 ＋ 雲端 /backups） -->
+          <!-- 8. 完整 JSON 備份與還原（本機 ＋ 雲端 /backups） -->
           <section class="bg-white border border-slate-200 rounded-2xl p-5 space-y-4 shadow-sm">
             <h2 class="font-bold text-slate-900 text-sm sm:text-base">完整 JSON 備份與還原</h2>
             <p class="text-xs text-slate-500 leading-relaxed">打包學期設定、白名單、所有學期名冊、課表、假日、科目簡稱、名冊快照與操作紀錄，供本機留存或雲端回溯。</p>
@@ -3427,7 +3624,7 @@
             ` : ''}
           </section>
 
-          <!-- 8. 操作紀錄 -->
+          <!-- 9. 操作紀錄 -->
           <section class="bg-white border border-slate-200 rounded-2xl p-5 space-y-3 shadow-sm">
             <div class="flex items-center justify-between">
               <h2 class="font-bold text-slate-900 text-sm sm:text-base">操作紀錄</h2>
@@ -3480,6 +3677,7 @@
         state.settings.schoolName = schoolName;
         state.settings.semesters[semId] = nextSem;
         document.title = `${schoolName} · 點名表列印系統`;
+        await syncPublicRosterSummary({ silent: true });
         await addLog('修改學期設定', `${year} 學年度第 ${term} 學期，開學日 ${startDate}`);
         toast('學期設定已保存', 'success');
         render();
@@ -3492,6 +3690,7 @@
           await db.ref('attendance/settings/activeSemesterId').set(targetId);
           state.settings.activeSemesterId = targetId;
           await loadSemesterData(targetId);
+          await syncPublicRosterSummary({ silent: true });
           await addLog('切換學期', `切換使用學期至 ${targetId}`);
           toast(`已切換至 ${targetId}`, 'success');
           render();
@@ -3536,6 +3735,7 @@
         state.settings.semesters[newId] = newSem;
         state.settings.activeSemesterId = newId;
         await loadSemesterData(newId);
+        await syncPublicRosterSummary({ silent: true });
         await addLog('建立新學期', `${y} 學年度第 ${t} 學期（開學日 ${sd}，舊學期 ${oldId} 封存）`);
         toast(`已建立並切換至 ${y} 學年度第 ${t} 學期`, 'success');
         render();
@@ -3551,18 +3751,25 @@
         await db.ref(`attendance/whitelist/${k}`).set(obj);
         state.whitelist[k] = obj;
         await addLog('新增白名單', `${email}（${getRoleLabel(role)}）`);
-        toast(`已新增 ${email}`, 'success');
+        toast(`已新增 ${email}（${getRoleLabel(role)}）`, 'success');
         render();
       };
-      document.querySelectorAll('[data-wl-role]').forEach(btn => {
-        btn.onclick = async () => {
-          const k = btn.getAttribute('data-wl-role');
+      document.querySelectorAll('select[data-wl-role]').forEach(sel => {
+        sel.onchange = async () => {
+          const k = sel.getAttribute('data-wl-role');
           const w = state.whitelist[k];
-          const next = w.role === 'admin' ? 'operator' : 'admin';
-          await db.ref(`attendance/whitelist/${k}`).update({ role: next, updatedAt: Date.now() });
-          w.role = next;
-          await addLog('變更角色', `${w.email} → ${getRoleLabel(next)}`);
-          render();
+          const next = sel.value;
+          if (!w || w.role === next) return;
+          try {
+            await db.ref(`attendance/whitelist/${k}`).update({ role: next, updatedAt: Date.now() });
+            w.role = next;
+            await addLog('變更角色', `${w.email} → ${getRoleLabel(next)}`);
+            toast(`已將 ${w.email} 變更為「${getRoleLabel(next)}」`, 'success');
+            render();
+          } catch (err) {
+            toast(`變更角色失敗：${err.message || err.code}（請確認已發佈新版規則）`, 'error');
+            render();
+          }
         };
       });
       document.querySelectorAll('[data-wl-toggle]').forEach(btn => {
@@ -3588,7 +3795,18 @@
         };
       });
 
-      // 3. 科目簡稱
+      // 3. 跨系統分享與公開統計摘要
+      document.getElementById('sys-publish-summary').onclick = async () => {
+        state.sys.publishingSummary = true;
+        render();
+        await syncPublicRosterSummary({ silent: false, reason: '手動重新發布' });
+        state.sys.publishingSummary = false;
+        render();
+      };
+      document.getElementById('sys-copy-api-url').onclick = () => copyText(ROSTER_API_URL);
+      document.getElementById('sys-copy-summary-url').onclick = () => copyText(PUBLIC_SUMMARY_URL);
+
+      // 4. 科目簡稱
       document.getElementById('ab-add').onclick = async () => {
         const full = document.getElementById('ab-full').value.trim();
         const sh = document.getElementById('ab-short').value.trim();
@@ -3621,7 +3839,7 @@
         };
       }
 
-      // 4. ispace 同步與課表匯入
+      // 5. ispace 同步與課表匯入
       document.getElementById('tt-sync-ispace').onclick = openIspaceSyncModal;
       document.getElementById('tt-excel-input').onchange = (e) => {
         const file = e.target.files?.[0];
@@ -3659,7 +3877,7 @@
         render();
       };
 
-      // 6. 名冊快照
+      // 7. 名冊快照
       document.getElementById('sn-create').onclick = async () => {
         await createRosterSnapshot('手動建立快照');
         toast('已建立名冊快照', 'success');
@@ -3681,6 +3899,7 @@
           await db.ref(`attendance/rosters/${semId}`).set(sn.data);
           state.rosters = JSON.parse(JSON.stringify(sn.data));
           syncSelectionDefaults();
+          await syncPublicRosterSummary({ silent: true });
           await addLog('還原名冊快照', `${semId} ← ${sn.reason}`);
           toast('名冊已還原', 'success');
           render();
@@ -3696,7 +3915,7 @@
         };
       });
 
-      // 7. 完整 JSON 備份
+      // 8. 完整 JSON 備份
       document.getElementById('bk-note').oninput = (e) => { state.sys.bkNote = e.target.value; };
       document.getElementById('bk-dl-local').onclick = async () => {
         const obj = await fetchFullBackup();
@@ -3776,7 +3995,7 @@
         };
       });
 
-      // 8. 操作紀錄重新整理 & 載入示範資料
+      // 9. 操作紀錄重新整理 & 載入示範資料
       document.getElementById('sys-refresh-logs').onclick = async () => {
         const snap = await db.ref('attendance/logs').orderByChild('createdAt').limitToLast(60).once('value');
         state.logs = snap.val() || {};
@@ -4171,6 +4390,7 @@
             }
             await db.ref('attendance').set(backupObj.data.attendance);
             await loadAllData();
+            await syncPublicRosterSummary({ silent: true });
             await addLog('還原完整 JSON 備份', sourceLabel);
             toast('備份還原完成', 'success');
             closeModal();
@@ -4238,6 +4458,7 @@
       state.pr.weekEnd = 3;
       state.pr.pickDate = w3Dates[0];
       syncSelectionDefaults();
+      await syncPublicRosterSummary({ silent: true });
       await addLog('載入示範資料', `${semId} · 3 班示範名冊、課表與 2 筆假日`);
       toast('示範資料已載入，點擊「前往預覽列印」即可檢視排版！', 'success');
       render();
