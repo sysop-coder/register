@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.tailwindcss.com https://cdn.sheetjs.com https://cdnjs.cloudflare.com https://www.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self' https://*.firebaseio.com wss://*.firebaseio.com https://*.firebasedatabase.app https://*.googleapis.com; frame-src https://*.firebaseapp.com https://accounts.google.com; object-src 'none'; base-uri 'self'" />
   <title>上課點名表列印系統 | register</title>
   <!-- 操作介面字型與傳統表單襯線備援字型 -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -37,12 +38,11 @@
     };
   </script>
   <!-- SheetJS：支援 .xlsx / .xls / .csv 名冊、課表匯入與點名表 Excel 匯出 -->
-  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
   <!-- html2canvas + jsPDF：直接將 A4 點名表匯出為多頁 PDF 檔案 -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-  <!-- ispace 公開課表唯讀 API（defer 載入，不阻塞主介面啟動） -->
-  <script src="https://sysop-coder.github.io/ispace/campus-api.js" defer></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/4.2.1/jspdf.umd.min.js"></script>
+  <!-- ispace 公開課表：改以 fetch() 直接讀取公開 JSON，不再執行外部腳本 -->
   <!-- 如未來要額外掛載外部 firebase-config.js，可取消下行註解 -->
   <!-- <script src="./firebase-config.js"></script> -->
   <!-- Firebase v10.12.2 compat SDK（沿用 ispace 版本） -->
@@ -770,8 +770,7 @@
     // =========================================================================
     // 2.5 ispace campus-api.js 課表串接與資料清洗工具
     // =========================================================================
-    const ISPACE_API_URL = 'https://sysop-coder.github.io/ispace/campus-api.js';
-
+    
     function parseTimestampMs(val) {
       if (val == null || val === '') return null;
       if (typeof val === 'number' && Number.isFinite(val)) {
@@ -800,26 +799,12 @@
       return str.replace(/\s*[（(][^()（）]*[）)]\s*$/, '').trim();
     }
 
-    // 確保 campus-api.js 已載入（含動態補掛載與超時保護）
-    async function ensureCampusApiLoaded(timeoutMs = 7000) {
-      if (window.CampusAPI && typeof window.CampusAPI.getClassrooms === 'function') {
-        return window.CampusAPI;
-      }
-      const hasTag = !!document.querySelector(`script[src="${ISPACE_API_URL}"]`);
-      if (!hasTag) {
-        const sc = document.createElement('script');
-        sc.src = ISPACE_API_URL;
-        sc.async = true;
-        document.head.appendChild(sc);
-      }
-      const start = Date.now();
-      while (Date.now() - start < timeoutMs) {
-        if (window.CampusAPI && typeof window.CampusAPI.getClassrooms === 'function') {
-          return window.CampusAPI;
-        }
-        await new Promise(r => setTimeout(r, 150));
-      }
-      throw new Error('無法載入 ispace campus-api.js（請檢查網路連線或確認來源端可用）');
+    // 直接讀取 ispace 公開課表 JSON（不執行外部腳本，避免同網域腳本取得登入者權限）
+    const ISPACE_DB_URL = 'https://ispace-d5541-default-rtdb.asia-southeast1.firebasedatabase.app';
+    async function fetchIspacePublicJson(path) {
+      const resp = await fetch(`${ISPACE_DB_URL}/${path}`, { method: 'GET', cache: 'no-store' });
+      if (!resp.ok) throw new Error(`讀取 ispace 公開課表失敗 (${resp.status})`);
+      return resp.json();
     }
 
     function formatBuildingLabel(bKey) {
@@ -964,9 +949,11 @@
     }
 
     async function fetchIspaceClassrooms({ forceRefresh = false } = {}) {
-      const api = await ensureCampusApiLoaded();
-      const raw = await api.getClassrooms({ forceRefresh });
-      const parsed = normalizeIspaceClassrooms(raw);
+      const [classroom, updatedAt] = await Promise.all([
+        fetchIspacePublicJson('public_campus/classroom.json'),
+        fetchIspacePublicJson('public_campus/updatedAt.json').catch(() => null)
+      ]);
+      const parsed = normalizeIspaceClassrooms({ classroom, updatedAt });
       if (parsed.classCount === 0) {
         throw new Error('已連線 ispace，但未解析出任何符合格式（如 701、801、901）的普通班課表');
       }
@@ -3050,7 +3037,7 @@
                 <div>
                   <label class="block text-xs text-slate-500 mb-1">班級</label>
                   <select id="rm-class" class="h-10 px-3 rounded-xl border border-slate-300 bg-white text-sm font-medium min-w-[100px]">
-                    ${gradeClasses.map(([ck, c]) => `<option value="${esc(ck)}" ${ck === curKey ? 'selected' : ''}>${c.cls} 班</option>`).join('')}
+                    ${gradeClasses.map(([ck, c]) => `<option value="${esc(ck)}" ${ck === curKey ? 'selected' : ''}>${esc(c.cls)} 班</option>`).join('')}
                   </select>
                 </div>
                 <span class="pb-2 text-sm text-slate-600 tabular-nums">本班 <strong class="text-slate-900">${clsStuCount}</strong> 人</span>
@@ -3262,7 +3249,8 @@
         XLSX.utils.book_append_sheet(wb, ws, '名冊');
         XLSX.writeFile(wb, `名冊_${semId}.xlsx`);
       } else {
-        const csv = '\uFEFF' + rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\r\n');
+        const csvSafe = v => /^[=+\-@\t\r]/.test(String(v)) ? `'${v}` : String(v);
+        const csv = '\uFEFF' + rows.map(r => r.map(v => `"${csvSafe(v).replace(/"/g, '""')}"`).join(',')).join('\r\n');
         downloadFile(csv, `名冊_${semId}.csv`, 'text/csv;charset=utf-8');
       }
       toast('已匯出目前名冊', 'success');
@@ -3870,7 +3858,7 @@
                     <div>
                       <span class="font-semibold text-slate-800">${esc(formatDateTimeTW(sn.createdAt))}</span>
                       <span class="ml-2 px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">${esc(sn.semId)}</span>
-                      <span class="ml-2 text-slate-500">${sn.classCount} 班 · ${sn.studentCount} 人 · ${esc(sn.reason || '')}</span>
+                      <span class="ml-2 text-slate-500">${Number(sn.classCount) || 0} 班 · ${Number(sn.studentCount) || 0} 人 · ${esc(sn.reason || '')}</span>
                     </div>
                     <div class="flex gap-1.5">
                       <button type="button" data-snap-restore="${esc(sid)}" class="px-2.5 py-1 rounded-lg bg-forest-50 border border-forest-200 text-forest-800 hover:bg-forest-100 font-semibold">還原此版本</button>
@@ -4274,6 +4262,10 @@
           const sid = btn.getAttribute('data-snap-restore');
           const sn = state.snapshots[sid];
           if (!sn) return;
+          if (sn.semId && sn.semId !== state.settings.activeSemesterId) {
+            toast(`此快照屬於 ${sn.semId} 學期，與目前學期 ${state.settings.activeSemesterId} 不同，已阻擋還原`, 'warn');
+            return;
+          }
           if (!(await confirmModal(`確定將目前學期名冊還原為 ${formatDateTimeTW(sn.createdAt)}（${sn.classCount} 班 / ${sn.studentCount} 人）嗎？\n\n系統會先自動備份目前的狀態再進行還原，並同步更新公開統計摘要。`, { title: '還原名冊快照', confirmText: '確認還原' }))) return;
           await createRosterSnapshot('還原快照前自動保存');
           const semId = state.settings.activeSemesterId;
@@ -4315,9 +4307,13 @@
 
       // 整庫 JSON 匯出 & 示範資料
       document.getElementById('sys-export-all-json').onclick = async () => {
-        const snap = await db.ref('attendance').once('value');
-        downloadFile(JSON.stringify(snap.val() || {}, null, 2), `register_backup_${formatYMD(new Date())}.json`);
-        toast('已下載整庫備份 JSON', 'success');
+        try {
+          const snap = await db.ref('attendance').once('value');
+          downloadFile(JSON.stringify(snap.val() || {}, null, 2), `register_backup_${formatYMD(new Date())}.json`);
+          toast('已下載整庫備份 JSON', 'success');
+        } catch (err) {
+          toast(`整庫備份失敗：${err.message}（請確認安全規則已允許管理員讀取 attendance 節點）`, 'error');
+        }
       };
       document.getElementById('sys-load-demo').onclick = loadDemoData;
     }
@@ -4628,6 +4624,13 @@
     // 載入 3 班示範資料（7年1班、7年2班、8年1班），方便首次測試完整排版、假日、轉出空號與 PDF 匯出
     async function loadDemoData() {
       if (state.role !== 'admin') { toast('僅管理員可載入示範資料', 'warn'); return; }
+      if (Object.keys(state.rosters || {}).length ||
+          Object.keys(state.timetables || {}).length ||
+          Object.keys(state.holidays || {}).length) {
+        toast('本學期已有資料，不可載入示範資料', 'warn');
+        return;
+      }
+      if (!(await confirmModal('確定要載入示範資料嗎？\n\n這會寫入 3 班示範名冊、課表與範例假日到目前學期。', { title: '載入示範資料', confirmText: '確認載入', danger: true }))) return;
       const semId = state.settings.activeSemesterId;
       const sampleNames = [
         '王小明','林美麗','張志華','陳建宏','黃雅婷','李承恩','吳佳穎','劉宇軒','蔡佩珊','楊宗翰',
