@@ -309,10 +309,13 @@
       'cjh123@gmail.com'
     ];
 
-    const APP_VERSION = '2.1.1';
+    const APP_VERSION = '2.2.0';
     const MAX_WEEKS = 22;
     const MIN_SEATS_GRID = 35; // 點名表與名冊微調格預設至少 35 號
     const PRINT_CONFIRM_THRESHOLD = 160; // 超過此頁數提醒分批列印
+    const LOG_FETCH_LIMIT = 100; // 操作紀錄讀取筆數上限
+    const LOGIN_PENDING_KEY = 'register_login_pending_method';
+    const LOGIN_LOGGED_UID_KEY = 'register_login_logged_uid';
 
     // 預設科目簡稱對照表（已修正「英閱讀」→「英閱繪」）
     const DEFAULT_SUBJECT_ABBR = {
@@ -377,8 +380,13 @@
       alert: '<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/></svg>',
       copy: '<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"/></svg>',
       refresh: '<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h5M20 20v-5h-5M5.636 18.364A9 9 0 1018.364 5.636L20 7M4 17l1.636 1.364"/></svg>',
-      shield: '<svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 3l7 4v5c0 5-3.5 8.5-7 9-3.5-.5-7-4-7-9V7l7-4z"/></svg>',
-      cloud: '<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 15a4 4 0 004 4h11a3 3 0 00.5-5.95A5.5 5.5 0 007.8 9.2 4 4 0 003 15z"/></svg>'
+      shield: '<svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 3l7 4v5c0 5-3.5 8.5-7 9-3.5-.5-7-4-7-9V7l7-4z"/></svg>'
+    };
+
+    // 登入紀錄暫存狀態（搭配 sessionStorage，同分頁重整不重複記錄）
+    const loginTrack = {
+      pendingMethod: null,
+      loggedUid: null
     };
 
     // =========================================================================
@@ -512,13 +520,6 @@
       }
     }
 
-    function formatBytes(bytes) {
-      if (bytes == null) return '—';
-      if (bytes < 1024) return `${bytes} B`;
-      if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-      return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-    }
-
     // 長姓名自動提取中文部分作為列印顯示姓名（如「王小明 Wang Xiao-Ming」→「王小明」）
     function extractDisplayName(fullName) {
       const s = String(fullName || '').trim();
@@ -552,6 +553,56 @@
       if (/Instagram/i.test(ua)) return 'Instagram';
       if (/MicroMessenger/i.test(ua)) return 'WeChat';
       return null;
+    }
+
+    function getDeviceInfo() {
+      const inApp = detectInAppBrowser();
+      const ua = navigator.userAgent || '';
+      let browser = inApp ? `${inApp} 內建瀏覽器` : '瀏覽器';
+      if (!inApp) {
+        if (/Edg\//i.test(ua)) browser = 'Edge';
+        else if (/Chrome\//i.test(ua) && !/Edg\//i.test(ua)) browser = 'Chrome';
+        else if (/Firefox\//i.test(ua)) browser = 'Firefox';
+        else if (/Safari\//i.test(ua) && !/Chrome\//i.test(ua)) browser = 'Safari';
+      }
+      let os = '';
+      if (/Windows/i.test(ua)) os = 'Windows';
+      else if (/Macintosh|Mac OS X/i.test(ua)) os = 'macOS';
+      else if (/iPhone|iPad|iPod/i.test(ua)) os = 'iOS';
+      else if (/Android/i.test(ua)) os = 'Android';
+      else if (/CrOS/i.test(ua)) os = 'ChromeOS';
+      else if (/Linux/i.test(ua)) os = 'Linux';
+      return os ? `${browser} / ${os}` : browser;
+    }
+
+    function setPendingLoginMethod(method) {
+      loginTrack.pendingMethod = method;
+      try { sessionStorage.setItem(LOGIN_PENDING_KEY, method); } catch {}
+    }
+
+    function getPendingLoginMethod() {
+      if (loginTrack.pendingMethod) return loginTrack.pendingMethod;
+      try { return sessionStorage.getItem(LOGIN_PENDING_KEY) || null; } catch { return null; }
+    }
+
+    function clearPendingLoginMethod() {
+      loginTrack.pendingMethod = null;
+      try { sessionStorage.removeItem(LOGIN_PENDING_KEY); } catch {}
+    }
+
+    function setLoggedUid(uid) {
+      loginTrack.loggedUid = uid;
+      try { sessionStorage.setItem(LOGIN_LOGGED_UID_KEY, uid); } catch {}
+    }
+
+    function getLoggedUid() {
+      if (loginTrack.loggedUid) return loginTrack.loggedUid;
+      try { return sessionStorage.getItem(LOGIN_LOGGED_UID_KEY) || null; } catch { return null; }
+    }
+
+    function clearLoggedUid() {
+      loginTrack.loggedUid = null;
+      try { sessionStorage.removeItem(LOGIN_LOGGED_UID_KEY); } catch {}
     }
 
     function toast(msg, type = 'info') {
@@ -964,7 +1015,6 @@
       holidays: {},          // 當前學期 { holidayId: { date, label, type, updatedAt, updatedBy } }
       snapshots: {},         // { snapId: { createdAt, createdBy, semId, reason, classCount, studentCount, data } }
       logs: {},              // { logId: { action, detail, actorEmail, actorRole, actorName, createdAt } }
-      backupsMeta: {},       // { bkId: { createdAt, createdBy, note, sizeBytes, stats } }
       publicSummaryMeta: null, // { updatedAt, semesterId, year, term, totalClasses, totalStudents }
 
       // 分頁一：列印設定
@@ -977,10 +1027,7 @@
         scope: 'all', // 'all' | 'grade' | 'pick'
         scopeGrade: null,
         pickedClasses: {}, // { classKey: true }
-        sortOrder: 'week', // 'week' | 'class'
-        // 本次暫時調整（不寫回資料庫）
-        tempDisabledHolidays: {}, // { holidayId: true }
-        tempAddedHolidays: []     // [{ id, date, label, type }]
+        sortOrder: 'week' // 'week' | 'class'
       },
 
       // 分頁二：預覽列印
@@ -1006,9 +1053,8 @@
         newSemTerm: 1,
         newSemStart: '2027-08-30',
         copyRoster: true,
-        bkNote: '',
-        bkLoading: false,
-        publishingSummary: false
+        publishingSummary: false,
+        logFilter: 'all' // 'all' | 'login' | 'other'
       },
 
       // ispace campus-api.js 即時與同步狀態
@@ -1210,16 +1256,12 @@
       return pages;
     }
 
-    // 取得本次列印有效假日 Map（合併已儲存未暫時取消者 ＋ 暫時新增者）
+    // 取得已儲存假日 Map（依日期索引）
     function getEffectiveHolidaysByDate() {
       const map = {};
-      Object.entries(state.holidays || {}).forEach(([id, h]) => {
+      Object.values(state.holidays || {}).forEach(h => {
         if (!h || !h.date) return;
-        if (state.pr.tempDisabledHolidays[id]) return;
         map[h.date] = h;
-      });
-      (state.pr.tempAddedHolidays || []).forEach(h => {
-        if (h && h.date) map[h.date] = h;
       });
       return map;
     }
@@ -1278,16 +1320,24 @@
           updateConnBadge();
         });
 
-        auth.getRedirectResult().catch(err => {
-          if (err && err.code && err.code !== 'auth/null-user') {
-            toast(`登入錯誤：${err.message || err.code}`, 'error');
-          }
-        });
+        auth.getRedirectResult()
+          .then(res => {
+            if ((!res || !res.user) && getPendingLoginMethod() === 'redirect') {
+              clearPendingLoginMethod();
+            }
+          })
+          .catch(err => {
+            clearPendingLoginMethod();
+            if (err && err.code && err.code !== 'auth/null-user') {
+              toast(`登入錯誤：${err.message || err.code}`, 'error');
+            }
+          });
 
         auth.onAuthStateChanged(async (user) => {
           state.user = user;
           state.profile = null;
           if (!user) {
+            clearLoggedUid();
             state.role = null;
             state.authLoading = false;
             render();
@@ -1319,6 +1369,7 @@
 
     async function verifyRoleAndLoad(user) {
       if (!user.emailVerified) {
+        clearPendingLoginMethod();
         state.role = 'unverified';
         state.authLoading = false;
         render();
@@ -1333,12 +1384,14 @@
           const snap = await db.ref(`attendance/whitelist/${emailToKey(emailLower)}`).once('value');
           const row = snap.val();
           if (!row) {
+            clearPendingLoginMethod();
             state.role = 'denied';
             state.authLoading = false;
             render();
             return;
           }
           if (row.enabled !== true) {
+            clearPendingLoginMethod();
             state.role = 'disabled';
             state.profile = row;
             state.authLoading = false;
@@ -1351,12 +1404,14 @@
             state.role = 'operator';
           } else if (row.role === 'reader') {
             // 明確辨識跨系統唯讀查詢員，不誤判為列印操作員
+            clearPendingLoginMethod();
             state.role = 'reader';
             state.profile = row;
             state.authLoading = false;
             render();
             return;
           } else {
+            clearPendingLoginMethod();
             state.role = 'denied';
             state.profile = row;
             state.authLoading = false;
@@ -1366,6 +1421,7 @@
           state.profile = row;
         } catch (err) {
           console.error(err);
+          clearPendingLoginMethod();
           state.role = 'denied';
           state.authLoading = false;
           toast('檢查權限失敗，請確認已將新版 database.rules.json 發佈至 Firebase Console', 'error');
@@ -1376,6 +1432,7 @@
 
       try {
         await loadAllData();
+        await recordLoginIfNeeded(user);
         state.authLoading = false;
         render();
       } catch (err) {
@@ -1384,6 +1441,26 @@
         toast(`讀取雲端資料失敗：${err.message || err.code}`, 'error');
         render();
       }
+    }
+
+    // 寫入登入紀錄（主動 Google 登入與新分頁自動恢復各記一次，同分頁 F5 重整不重複寫入）
+    async function recordLoginIfNeeded(user) {
+      if (!user || (state.role !== 'admin' && state.role !== 'operator')) return;
+      const pendingMethod = getPendingLoginMethod();
+      const alreadyLoggedUid = getLoggedUid();
+      if (!pendingMethod && alreadyLoggedUid === user.uid) return;
+
+      const methodLabel = pendingMethod === 'popup'
+        ? 'Google 帳號主動登入'
+        : pendingMethod === 'redirect'
+          ? 'Google 重新導向登入'
+          : '自動恢復登入狀態';
+      const email = String(user.email || '').trim().toLowerCase();
+      const detail = `帳號：${email} · 方式：${methodLabel} · 環境：${getDeviceInfo()}`;
+
+      clearPendingLoginMethod();
+      setLoggedUid(user.uid);
+      await addLog('登入系統', detail);
     }
 
     async function loadAllData() {
@@ -1420,11 +1497,10 @@
       state.pr.pickDate = addDaysYMD(week1Mon, (state.pr.weekStart - 1) * 7);
 
       if (state.role === 'admin') {
-        const [wlSnap, snSnap, lgSnap, bmSnap, pubSnap] = await Promise.all([
+        const [wlSnap, snSnap, lgSnap, pubSnap] = await Promise.all([
           db.ref('attendance/whitelist').once('value'),
           db.ref('attendance/snapshots').once('value'),
-          db.ref('attendance/logs').orderByChild('createdAt').limitToLast(60).once('value'),
-          db.ref('backups_meta').orderByChild('createdAt').once('value'),
+          db.ref('attendance/logs').orderByChild('createdAt').limitToLast(LOG_FETCH_LIMIT).once('value'),
           db.ref('public_roster_summary').once('value').catch(() => null)
         ]);
         state.whitelist = wlSnap.val() || {};
@@ -1437,7 +1513,6 @@
         });
         state.snapshots = snSnap.val() || {};
         state.logs = lgSnap.val() || {};
-        state.backupsMeta = bmSnap.val() || {};
         const pubVal = pubSnap && pubSnap.val();
         state.publicSummaryMeta = pubVal && typeof pubVal === 'object' ? {
           updatedAt: pubVal.updatedAt || 0,
@@ -1462,8 +1537,6 @@
       state.rosters = rSnap.val() || {};
       state.timetables = tSnap.val() || {};
       state.holidays = hSnap.val() || {};
-      state.pr.tempDisabledHolidays = {};
-      state.pr.tempAddedHolidays = [];
       state.pr.pickedClasses = {};
       state.pr.timetableSource = 'snapshot';
       syncSelectionDefaults();
@@ -1557,22 +1630,35 @@
     async function signInWithGoogle() {
       const provider = new firebase.auth.GoogleAuthProvider();
       provider.setCustomParameters({ prompt: 'select_account' });
+      setPendingLoginMethod('popup');
       try {
         await auth.signInWithPopup(provider);
       } catch (err) {
         const code = err && err.code;
         if (code === 'auth/operation-not-supported-in-this-environment') {
+          clearPendingLoginMethod();
           toast('目前預覽或本機檔案環境不支援 Google 登入，請改用 GitHub Pages 網址開啟', 'error');
         } else if (code === 'auth/popup-blocked') {
+          setPendingLoginMethod('redirect');
           toast('彈出視窗被擋下，改採重新導向登入…', 'info');
-          try { await auth.signInWithRedirect(provider); } catch (e2) { toast(`登入失敗：${e2.message}`, 'error'); }
-        } else if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
-          toast(`登入失敗：${err.message || code}`, 'error');
+          try {
+            await auth.signInWithRedirect(provider);
+          } catch (e2) {
+            clearPendingLoginMethod();
+            toast(`登入失敗：${e2.message}`, 'error');
+          }
+        } else {
+          clearPendingLoginMethod();
+          if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
+            toast(`登入失敗：${err.message || code}`, 'error');
+          }
         }
       }
     }
 
     async function signOut() {
+      clearPendingLoginMethod();
+      clearLoggedUid();
       await auth.signOut();
     }
 
@@ -1802,9 +1888,6 @@
       const weekCount = Math.max(1, state.pr.weekEnd - state.pr.weekStart + 1);
       const targetClasses = getTargetClassesForPrint();
       const estPages = targetClasses.length * weekCount * 2;
-      const savedHolidays = Object.entries(state.holidays || {})
-        .filter(([, h]) => h && h.date)
-        .sort(([, a], [, b]) => String(a.date).localeCompare(String(b.date)));
 
       const ttCount = Object.keys(state.timetables || {}).length;
       const syncMeta = (state.settings.ispaceSync || {})[sem.id];
@@ -1979,61 +2062,6 @@
               </button>
             </div>
           </section>
-
-          <!-- 區塊 3：本次列印暫時調整（不寫回資料庫） -->
-          <section class="bg-white border border-slate-200 rounded-2xl p-5 space-y-3.5 shadow-sm">
-            <div>
-              <h2 class="font-bold text-slate-900 text-sm sm:text-base">本次列印暫時調整（不寫回資料庫）</h2>
-              <p class="text-xs text-slate-500 mt-1">若本次補印需要臨時取消某筆已儲存假日，或臨時加標活動／停課，僅影響本次預覽與匯出，不會更動雲端設定。</p>
-            </div>
-
-            ${savedHolidays.length > 0 ? `
-              <div class="space-y-1.5">
-                <div class="text-xs font-semibold text-slate-600">已儲存假日（取消勾選代表本次列印忽略）</div>
-                <div class="flex flex-wrap gap-2">
-                  ${savedHolidays.map(([id, h]) => {
-                    const active = !state.pr.tempDisabledHolidays[id];
-                    return `<label class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs cursor-pointer ${active ? 'bg-forest-50 border-forest-300 text-forest-900' : 'bg-slate-50 border-slate-200 text-slate-400 line-through'}">
-                      <input type="checkbox" data-tmp-toggle-hol="${esc(id)}" ${active ? 'checked' : ''} class="rounded border-slate-300 text-forest-700" />
-                      <span class="tabular-nums font-mono">${esc(h.date)}</span>
-                      <span>${esc(h.label)}（${h.type === 'note' ? '備註' : '停課'}）</span>
-                    </label>`;
-                  }).join('')}
-                </div>
-              </div>
-            ` : ''}
-
-            <div class="flex flex-wrap items-end gap-2 pt-1">
-              <div>
-                <label class="block text-xs text-slate-500 mb-1">臨時日期</label>
-                <input type="date" id="pr-tmp-date" value="${esc(wStartDates[0] || '')}" class="h-9 px-2.5 rounded-lg border border-slate-300 text-xs tabular-nums" />
-              </div>
-              <div>
-                <label class="block text-xs text-slate-500 mb-1">標記文字</label>
-                <input type="text" id="pr-tmp-label" placeholder="例：防災演練" maxlength="20" class="h-9 px-2.5 rounded-lg border border-slate-300 text-xs w-40" />
-              </div>
-              <div>
-                <label class="block text-xs text-slate-500 mb-1">型別</label>
-                <select id="pr-tmp-type" class="h-9 px-2.5 rounded-lg border border-slate-300 bg-white text-xs">
-                  <option value="suspend">停課型</option>
-                  <option value="note">備註型</option>
-                </select>
-              </div>
-              <button type="button" id="pr-tmp-add" class="h-9 px-3.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold">加入暫時調整</button>
-            </div>
-
-            ${state.pr.tempAddedHolidays.length > 0 ? `
-              <div class="flex flex-wrap gap-2 pt-1">
-                ${state.pr.tempAddedHolidays.map((h, i) => `
-                  <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900">
-                    <span class="font-mono tabular-nums">${esc(h.date)}</span>
-                    <strong>${esc(h.label)}</strong>（${h.type === 'note' ? '備註' : '停課'}）
-                    <button type="button" data-tmp-rm="${i}" class="ml-1 text-rose-600 hover:underline font-medium">移除</button>
-                  </span>
-                `).join('')}
-              </div>
-            ` : ''}
-          </section>
         </div>`;
     }
 
@@ -2128,33 +2156,6 @@
         state.tab = 'preview';
         render();
       };
-
-      const tmpAddBtn = document.getElementById('pr-tmp-add');
-      if (tmpAddBtn) {
-        tmpAddBtn.onclick = () => {
-          const date = document.getElementById('pr-tmp-date').value;
-          const label = document.getElementById('pr-tmp-label').value.trim();
-          const type = document.getElementById('pr-tmp-type').value;
-          if (!date || !label) { toast('請選擇日期並填寫標記文字', 'warn'); return; }
-          state.pr.tempAddedHolidays.push({ id: `tmp_${Date.now()}`, date, label, type });
-          toast(`已加入暫時調整：${date} ${label}`, 'success');
-          render();
-        };
-      }
-      document.querySelectorAll('[data-tmp-toggle-hol]').forEach(chk => {
-        chk.onchange = () => {
-          const id = chk.getAttribute('data-tmp-toggle-hol');
-          if (chk.checked) delete state.pr.tempDisabledHolidays[id];
-          else state.pr.tempDisabledHolidays[id] = true;
-          render();
-        };
-      });
-      document.querySelectorAll('[data-tmp-rm]').forEach(btn => {
-        btn.onclick = () => {
-          state.pr.tempAddedHolidays.splice(Number(btn.getAttribute('data-tmp-rm')), 1);
-          render();
-        };
-      });
     }
 
     // =========================================================================
@@ -3302,11 +3303,16 @@
       const snapEntries = Object.entries(state.snapshots || {})
         .sort(([, a], [, b]) => (b.createdAt || 0) - (a.createdAt || 0));
 
-      const logEntries = Object.values(state.logs || {})
+      const allLogEntries = Object.values(state.logs || {})
         .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-
-      const bkEntries = Object.entries(state.backupsMeta || {})
-        .sort(([, a], [, b]) => (b.createdAt || 0) - (a.createdAt || 0));
+      const loginLogCount = allLogEntries.filter(l => l.action === '登入系統').length;
+      const otherLogCount = allLogEntries.length - loginLogCount;
+      const logFilter = state.sys.logFilter || 'all';
+      const filteredLogs = logFilter === 'login'
+        ? allLogEntries.filter(l => l.action === '登入系統')
+        : logFilter === 'other'
+          ? allLogEntries.filter(l => l.action !== '登入系統')
+          : allLogEntries;
 
       const ttCount = Object.keys(state.timetables || {}).length;
       const syncMeta = (state.settings.ispaceSync || {})[sem.id];
@@ -3577,23 +3583,7 @@
             </div>
           </section>
 
-          <!-- 6. 造字顯示測試 -->
-          <section class="bg-white border border-slate-200 rounded-2xl p-5 space-y-3 shadow-sm">
-            <div>
-              <h2 class="font-bold text-slate-900 text-sm sm:text-base">造字顯示測試</h2>
-              <p class="text-xs text-slate-500 mt-1 leading-relaxed">
-                名冊中有私用區（Private Use Area）造字學生時，列印電腦若未安裝全字庫造字字型，姓名會變成方框或空白。列印前請在此確認這台電腦看不看得到下方造字；看不到時請安裝全字庫字型，或改用顯示姓名覆寫為可顯示的寫法。匯出的 Excel 也有相同的字型問題。
-              </p>
-            </div>
-            <div class="flex flex-wrap gap-2.5">
-              ${['&#xE001;', '&#xE002;', '&#xF0001;', '&#x00F0;'].map(code => `
-                <div class="w-12 h-12 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-center text-xl font-sheet text-slate-900">${code}</div>
-              `).join('')}
-            </div>
-            <p class="text-xs text-slate-500">上方四格若顯示為空白或方框（□），代表此裝置缺少造字字型。</p>
-          </section>
-
-          <!-- 7. 名冊快照（匯入覆寫前自動保存） -->
+          <!-- 6. 名冊快照（匯入覆寫前自動保存） -->
           <section class="bg-white border border-slate-200 rounded-2xl p-5 space-y-3 shadow-sm">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <h2 class="font-bold text-slate-900 text-sm sm:text-base">名冊快照（匯入覆寫前自動保存）</h2>
@@ -3618,61 +3608,40 @@
             `}
           </section>
 
-          <!-- 8. 完整 JSON 備份與還原（本機 ＋ 雲端 /backups） -->
-          <section class="bg-white border border-slate-200 rounded-2xl p-5 space-y-4 shadow-sm">
-            <h2 class="font-bold text-slate-900 text-sm sm:text-base">完整 JSON 備份與還原</h2>
-            <p class="text-xs text-slate-500 leading-relaxed">打包學期設定、白名單、所有學期名冊、課表、假日、科目簡稱、名冊快照與操作紀錄，供本機留存或雲端回溯。</p>
-            <div class="flex flex-wrap gap-2.5 items-center">
-              <button type="button" id="bk-dl-local" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-forest-700 hover:bg-forest-800 text-white text-xs font-semibold">
-                ${ICONS.download} 下載完整 JSON
-              </button>
-              <label class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold cursor-pointer">
-                ${ICONS.upload} 匯入 JSON 還原
-                <input type="file" id="bk-file-input" accept=".json,application/json" class="hidden" />
-              </label>
-              <div class="flex items-center gap-1.5 ml-auto">
-                <input type="text" id="bk-note" value="${esc(state.sys.bkNote)}" placeholder="雲端快照備註" class="h-9 px-3 rounded-xl border border-slate-300 text-xs w-44" />
-                <button type="button" id="bk-create-cloud" ${state.sys.bkLoading ? 'disabled' : ''} class="inline-flex items-center gap-1 px-3.5 h-9 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold disabled:opacity-50">
-                  ${ICONS.cloud} ${state.sys.bkLoading ? '備份中…' : '雲端備份'}
-                </button>
-              </div>
-            </div>
-            ${bkEntries.length > 0 ? `
-              <div class="divide-y divide-slate-100 pt-2 border-t border-slate-100">
-                ${bkEntries.map(([id, m]) => `
-                  <div class="py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <span class="tabular-nums text-slate-700"><strong>${esc(formatDateTimeTW(m.createdAt))}</strong> · ${esc(m.note || '手動快照')} · ${esc(formatBytes(m.sizeBytes))}</span>
-                    <div class="flex gap-1.5">
-                      <button type="button" data-bk-dl="${esc(id)}" class="px-2 py-1 rounded border border-slate-200 hover:bg-slate-50">下載</button>
-                      <button type="button" data-bk-restore="${esc(id)}" class="px-2 py-1 rounded border border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100">還原</button>
-                      <button type="button" data-bk-del="${esc(id)}" class="px-2 py-1 rounded border border-rose-200 text-rose-700 hover:bg-rose-50">刪除</button>
-                    </div>
-                  </div>
-                `).join('')}
-              </div>
-            ` : ''}
-          </section>
-
-          <!-- 9. 操作紀錄 -->
+          <!-- 7. 操作紀錄（含登入紀錄與篩選） -->
           <section class="bg-white border border-slate-200 rounded-2xl p-5 space-y-3 shadow-sm">
-            <div class="flex items-center justify-between">
-              <h2 class="font-bold text-slate-900 text-sm sm:text-base">操作紀錄</h2>
-              <button type="button" id="sys-refresh-logs" class="px-2.5 py-1 rounded-lg border border-slate-200 text-xs text-slate-600 hover:bg-slate-50">重新整理</button>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="space-y-0.5">
+                <h2 class="font-bold text-slate-900 text-sm sm:text-base">操作紀錄</h2>
+                <p class="text-[11px] text-slate-500">記錄管理員與列印操作員之登入（主動登入與新分頁恢復，同分頁重整不重複記錄）與各項操作，顯示最新 ${LOG_FETCH_LIMIT} 筆。</p>
+              </div>
+              <div class="flex flex-wrap items-center gap-1.5">
+                <div class="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs">
+                  <button type="button" data-log-filter="all" class="px-2.5 py-1 rounded-md font-medium transition ${logFilter === 'all' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}">全部 (${allLogEntries.length})</button>
+                  <button type="button" data-log-filter="login" class="px-2.5 py-1 rounded-md font-medium transition ${logFilter === 'login' ? 'bg-white text-sky-800 shadow-sm' : 'text-slate-600 hover:text-slate-900'}">登入紀錄 (${loginLogCount})</button>
+                  <button type="button" data-log-filter="other" class="px-2.5 py-1 rounded-md font-medium transition ${logFilter === 'other' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}">其他操作 (${otherLogCount})</button>
+                </div>
+                <button type="button" id="sys-refresh-logs" class="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-600 hover:bg-slate-50">重新整理</button>
+              </div>
             </div>
-            ${logEntries.length === 0 ? `<p class="text-xs text-slate-400">尚無操作紀錄。</p>` : `
+            ${filteredLogs.length === 0 ? `<p class="text-xs text-slate-400 py-4 text-center">${logFilter === 'login' ? '尚無登入紀錄。' : '尚無符合條件的紀錄。'}</p>` : `
               <div class="divide-y divide-slate-100 max-h-80 overflow-y-auto pr-1">
-                ${logEntries.map(l => `
-                  <div class="py-2.5 text-xs space-y-0.5">
-                    <div>
-                      <strong class="text-slate-900">${esc(l.action)}</strong>
-                      <span class="text-slate-400"> · </span>
-                      <span class="text-slate-600">${esc(getRoleLabel(l.actorRole))}（${esc(l.actorName || l.actorEmail)}）</span>
-                      <span class="text-slate-400"> · </span>
-                      <span class="text-slate-500 tabular-nums">${esc(formatDateTimeTW(l.createdAt))}</span>
-                    </div>
-                    <div class="text-slate-600">${esc(l.detail)}</div>
-                  </div>
-                `).join('')}
+                ${filteredLogs.map(l => {
+                  const isLogin = l.action === '登入系統';
+                  return `
+                    <div class="py-2.5 text-xs space-y-0.5">
+                      <div class="flex flex-wrap items-center gap-1">
+                        ${isLogin
+                          ? `<span class="px-1.5 py-0.5 rounded bg-sky-50 text-sky-800 border border-sky-200 font-semibold">${esc(l.action)}</span>`
+                          : `<strong class="text-slate-900">${esc(l.action)}</strong>`}
+                        <span class="text-slate-400">·</span>
+                        <span class="text-slate-600">${esc(getRoleLabel(l.actorRole))}（${esc(l.actorName || l.actorEmail)}）</span>
+                        <span class="text-slate-400">·</span>
+                        <span class="text-slate-500 tabular-nums">${esc(formatDateTimeTW(l.createdAt))}</span>
+                      </div>
+                      <div class="text-slate-600">${esc(l.detail)}</div>
+                    </div>`;
+                }).join('')}
               </div>
             `}
           </section>
@@ -4052,7 +4021,7 @@
         render();
       };
 
-      // 7. 名冊快照
+      // 6. 名冊快照
       document.getElementById('sn-create').onclick = async () => {
         await createRosterSnapshot('手動建立快照');
         toast('已建立名冊快照', 'success');
@@ -4090,92 +4059,20 @@
         };
       });
 
-      // 8. 完整 JSON 備份
-      document.getElementById('bk-note').oninput = (e) => { state.sys.bkNote = e.target.value; };
-      document.getElementById('bk-dl-local').onclick = async () => {
-        const obj = await fetchFullBackup();
-        const ts = new Date().toISOString().slice(0, 16).replace('T', '_').replace(':', '');
-        downloadFile(JSON.stringify(obj, null, 2), `register-print-backup-${ts}.json`);
-        await addLog('下載 JSON 備份', `檔案大小 ${formatBytes(new Blob([JSON.stringify(obj)]).size)}`);
-        toast('已下載完整 JSON 備份', 'success');
-      };
-      document.getElementById('bk-file-input').onchange = (e) => {
-        const file = e.target.files?.[0];
-        if (!file) return;
-        const reader = new FileReader();
-        reader.onload = async () => {
-          try {
-            const parsed = JSON.parse(String(reader.result));
-            openBackupRestoreModal(parsed, file.name);
-          } catch {
-            toast('JSON 解析失敗，請確認檔案格式', 'error');
-          }
-          e.target.value = '';
-        };
-        reader.readAsText(file, 'utf-8');
-      };
-      document.getElementById('bk-create-cloud').onclick = async () => {
-        state.sys.bkLoading = true;
-        render();
-        try {
-          const obj = await fetchFullBackup();
-          const payload = JSON.stringify(obj);
-          const id = `bk_${Date.now()}`;
-          const meta = {
-            createdAt: obj.meta.exportedAt,
-            createdBy: state.user.email,
-            note: state.sys.bkNote.trim() || '手動備份',
-            sizeBytes: new Blob([payload]).size
-          };
-          await Promise.all([
-            db.ref(`backups_meta/${id}`).set(meta),
-            db.ref(`backups/${id}`).set({ createdAt: meta.createdAt, createdBy: meta.createdBy, payload })
-          ]);
-          state.backupsMeta[id] = meta;
-          state.sys.bkNote = '';
-          await addLog('建立雲端 JSON 快照', `${meta.note}（${formatBytes(meta.sizeBytes)}）`);
-          toast('已建立雲端備份', 'success');
-        } catch (err) {
-          toast(`備份失敗：${err.message}`, 'error');
-        } finally {
-          state.sys.bkLoading = false;
-          render();
-        }
-      };
-      document.querySelectorAll('[data-bk-dl]').forEach(btn => {
-        btn.onclick = async () => {
-          const id = btn.getAttribute('data-bk-dl');
-          const snap = await db.ref(`backups/${id}/payload`).once('value');
-          const payload = snap.val();
-          if (!payload) { toast('找不到快照內容', 'error'); return; }
-          downloadFile(JSON.stringify(JSON.parse(payload), null, 2), `register-cloud-${id}.json`);
-        };
-      });
-      document.querySelectorAll('[data-bk-restore]').forEach(btn => {
-        btn.onclick = async () => {
-          const id = btn.getAttribute('data-bk-restore');
-          const snap = await db.ref(`backups/${id}/payload`).once('value');
-          const payload = snap.val();
-          if (!payload) { toast('找不到快照內容', 'error'); return; }
-          openBackupRestoreModal(JSON.parse(payload), `雲端快照 ${id}`);
-        };
-      });
-      document.querySelectorAll('[data-bk-del]').forEach(btn => {
-        btn.onclick = async () => {
-          const id = btn.getAttribute('data-bk-del');
-          if (!(await confirmModal('確定刪除此雲端備份？', { confirmText: '刪除', danger: true }))) return;
-          await Promise.all([db.ref(`backups_meta/${id}`).remove(), db.ref(`backups/${id}`).remove()]);
-          delete state.backupsMeta[id];
+      // 7. 操作紀錄篩選與重新整理
+      document.querySelectorAll('[data-log-filter]').forEach(btn => {
+        btn.onclick = () => {
+          state.sys.logFilter = btn.getAttribute('data-log-filter');
           render();
         };
       });
-
-      // 9. 操作紀錄重新整理 & 載入示範資料
       document.getElementById('sys-refresh-logs').onclick = async () => {
-        const snap = await db.ref('attendance/logs').orderByChild('createdAt').limitToLast(60).once('value');
+        const snap = await db.ref('attendance/logs').orderByChild('createdAt').limitToLast(LOG_FETCH_LIMIT).once('value');
         state.logs = snap.val() || {};
         render();
       };
+
+      // 載入示範資料
       document.getElementById('sys-load-demo').onclick = loadDemoData;
     }
 
@@ -4527,49 +4424,6 @@
               btn.disabled = false;
               btn.textContent = '確認同步並儲存快照';
             }
-          };
-        }
-      });
-    }
-
-    async function fetchFullBackup() {
-      const snap = await db.ref('attendance').once('value');
-      return {
-        meta: { app: 'register-print', version: APP_VERSION, exportedAt: Date.now(), exportedBy: state.user.email },
-        data: { attendance: snap.val() || {} }
-      };
-    }
-
-    function openBackupRestoreModal(backupObj, sourceLabel) {
-      if (!backupObj?.data?.attendance) {
-        toast('備份檔格式不符（缺少 data.attendance）', 'error');
-        return;
-      }
-      openModal({
-        title: `還原完整 JSON 備份（${sourceLabel}）`,
-        bodyHtml: `
-          <div class="space-y-3 text-xs sm:text-sm">
-            <p class="text-slate-600">備份時間：<strong>${esc(formatDateTimeTW(backupObj.meta?.exportedAt))}</strong><br/>匯出者：${esc(backupObj.meta?.exportedBy || '未知')}</p>
-            <div class="bg-rose-50 border border-rose-200 rounded-xl p-3 text-rose-800 text-xs">
-              完整還原將覆蓋目前雲端 <code>/attendance</code> 底下所有學期、名冊、課表、假日與設定。請輸入大寫 <strong>RESTORE</strong> 確認：
-            </div>
-            <input type="text" id="bkr-text" class="w-full h-10 px-3 rounded-xl border border-rose-300 font-mono text-sm" placeholder="RESTORE" />
-          </div>`,
-        footerHtml: `
-          <button type="button" data-modal-close class="px-4 py-2 rounded-lg border border-slate-300 bg-white text-xs font-medium">取消</button>
-          <button type="button" id="bkr-ok" class="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold">確認還原</button>`,
-        onBind: (root) => {
-          root.querySelector('#bkr-ok').onclick = async () => {
-            if (root.querySelector('#bkr-text').value.trim() !== 'RESTORE') {
-              toast('請輸入大寫 RESTORE 確認', 'warn'); return;
-            }
-            await db.ref('attendance').set(backupObj.data.attendance);
-            await loadAllData();
-            await syncPublicRosterSummary({ silent: true });
-            await addLog('還原完整 JSON 備份', sourceLabel);
-            toast('備份還原完成', 'success');
-            closeModal();
-            render();
           };
         }
       });
