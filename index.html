@@ -232,7 +232,7 @@
       z-index: -1;
     }
 
-    /* 列印專用規則（僅供 CDN 異常時備援）：精準輸出 A4 直向且正反面逐頁分頁 */
+    /* 原生向量列印專用規則：精準輸出 A4 直向且正反面逐頁分頁 */
     @page {
       size: A4 portrait;
       margin: 0;
@@ -312,7 +312,8 @@
     const APP_VERSION = '2.2.0';
     const MAX_WEEKS = 22;
     const MIN_SEATS_GRID = 35; // 點名表與名冊微調格預設至少 35 號
-    const PRINT_CONFIRM_THRESHOLD = 160; // 超過此頁數提醒分批列印
+    const PRINT_CONFIRM_THRESHOLD = 400; // 原生列印超過此頁數才提醒分批輸出
+    const PDF_DIRECT_GUIDE_THRESHOLD = 30; // 直接下載 PDF 超過此頁數時，引導改用原生向量列印
     const LOG_FETCH_LIMIT = 100; // 操作紀錄讀取筆數上限
     const LOGIN_PENDING_KEY = 'register_login_pending_method';
     const LOGIN_LOGGED_UID_KEY = 'register_login_logged_uid';
@@ -622,7 +623,7 @@
         el.style.transition = 'opacity 0.25s ease';
         el.style.opacity = '0';
         setTimeout(() => el.remove(), 260);
-      }, 3200);
+      }, 3600);
     }
 
     function copyText(text) {
@@ -2055,7 +2056,7 @@
             <div class="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
               <div class="text-xs sm:text-sm text-slate-700 tabular-nums">
                 預估產出：<strong class="text-forest-800">${targetClasses.length}</strong> 班 × <strong>${weekCount}</strong> 週 × 2 面 ＝ <strong class="text-base text-slate-900">${estPages}</strong> 頁（約 ${Math.ceil(estPages / 2)} 張雙面 A4）
-                ${estPages > 80 ? `<span class="block text-xs text-amber-700 mt-0.5">提醒：直接匯出 PDF 頁數較多時，建議分年級或分週輸出以維持最佳速度。</span>` : ''}
+                ${estPages > PDF_DIRECT_GUIDE_THRESHOLD ? `<span class="block text-xs text-forest-700 mt-0.5">建議至預覽頁按「快速列印 / 存向量 PDF」（數秒完成、約 1～3 MB 真向量且完整支援罕見字／造字）。</span>` : ''}
               </div>
               <button type="button" id="pr-go-preview" ${estPages === 0 ? 'disabled' : ''} class="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-forest-700 hover:bg-forest-800 text-white text-sm font-semibold shadow-sm disabled:opacity-40 disabled:cursor-not-allowed">
                 ${ICONS.print} 前往預覽列印／匯出 PDF
@@ -2308,7 +2309,7 @@
     }
 
     // =========================================================================
-    // 9. 分頁二：預覽列印
+    // 9. 分頁二：預覽列印（雙軌輸出：原生向量列印 ＋ 灰階 PNG 輕量 PDF）
     // =========================================================================
     function renderPreviewTab() {
       const pages = buildPrintPages();
@@ -2351,14 +2352,24 @@
                 <input type="range" id="pv-zoom" min="50" max="125" step="5" value="${state.pv.zoom}" class="w-24 sm:w-28 accent-forest-700" />
                 <span id="pv-zoom-val" class="w-10 text-right tabular-nums font-medium">${state.pv.zoom}%</span>
               </div>
-              <button type="button" id="pv-pdf-btn" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-forest-700 hover:bg-forest-800 text-white text-sm font-semibold shadow-sm">
-                ${ICONS.download} 匯出 PDF
+              <button type="button" id="pv-print-btn" title="1～2 秒產出真向量 PDF（約 1～3 MB，完整支援本機造字與罕見字，適合大批輸出）" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-forest-700 hover:bg-forest-800 text-white text-sm font-semibold shadow-sm">
+                ${ICONS.print} 快速列印 / 存向量 PDF
+              </button>
+              <button type="button" id="pv-pdf-btn" title="一鍵下載輕量灰階 .pdf 檔（適合少量班級補印或快速傳檔）" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-forest-600 hover:bg-forest-50 text-forest-800 text-sm font-semibold">
+                ${ICONS.download} 直接下載 PDF
               </button>
               <button type="button" id="pv-excel-btn" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-sm font-medium">
                 ${ICONS.download} 匯出 Excel
               </button>
             </div>
           </section>
+
+          <!-- 雙軌輸出使用提示 -->
+          <div class="bg-forest-50/80 border border-forest-200/80 rounded-xl px-4 py-2 text-xs text-forest-900 flex flex-wrap items-center justify-between gap-2">
+            <span>
+              <strong>整批／全校輸出推薦</strong>按「<strong>快速列印 / 存向量 PDF</strong>」（目的地選「另存為 PDF」即秒出 1～3 MB 真向量檔，100% 支援造字且已自動帶入檔名）；少量班級補印可直接按「<strong>直接下載 PDF</strong>」。
+            </span>
+          </div>
 
           <!-- 翻頁列 -->
           <section class="bg-white border border-slate-200 rounded-2xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm shadow-sm">
@@ -2428,39 +2439,230 @@
         }
       };
 
+      document.getElementById('pv-print-btn').onclick = () => executeBatchPrint(pages);
       document.getElementById('pv-pdf-btn').onclick = () => exportPagesToPDF(pages);
       document.getElementById('pv-excel-btn').onclick = () => exportPagesToExcel(pages);
     }
 
-    // 直接匯出多頁 A4 PDF 檔案（使用 html2canvas + jsPDF，支援取消與進度顯示）
+    // 組合標準輸出檔名（供原生列印自動帶入檔名與直接下載 PDF 共用）
+    function buildExportFilename(ext = '') {
+      const sem = getActiveSem();
+      const scopeTag = state.pr.scope === 'grade'
+        ? `${state.pr.scopeGrade}年級`
+        : state.pr.scope === 'pick'
+          ? `${getTargetClassesForPrint().length}班`
+          : '全校';
+      const liveTag = state.pr.timetableSource === 'ispace_live' ? '_即時' : '';
+      const weekTag = state.pr.weekEnd > state.pr.weekStart
+        ? `W${state.pr.weekStart}-W${state.pr.weekEnd}`
+        : `W${state.pr.weekStart}`;
+      const base = `點名表_${sem.id}_${weekTag}_${scopeTag}${liveTag}`.replace(/[\\/:*?"<>|]/g, '_');
+      return ext ? `${base}.${ext}` : base;
+    }
+
+    // 預先為離屏轉檔區產生無縫斜線 PNG 底紋（避免 html2canvas 每頁重複計算 CSS 漸層，且保證不汙染 Canvas）
+    function ensureSuspendTileStyle() {
+      if (document.getElementById('pdf-suspend-tile-style')) return;
+      try {
+        const c = document.createElement('canvas');
+        c.width = 40;
+        c.height = 40;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, 40, 40);
+        ctx.strokeStyle = 'rgba(102, 102, 102, 0.45)';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(-10, 10); ctx.lineTo(10, -10);
+        ctx.moveTo(-10, 50); ctx.lineTo(50, -10);
+        ctx.moveTo(30, 50); ctx.lineTo(50, 30);
+        ctx.stroke();
+        const dataUrl = c.toDataURL('image/png');
+        const style = document.createElement('style');
+        style.id = 'pdf-suspend-tile-style';
+        style.textContent = `#pdf-staging .att-suspend-cell { background-image: url("${dataUrl}"); background-repeat: repeat; background-size: 10px 10px; }`;
+        document.head.appendChild(style);
+      } catch (err) {
+        console.warn('suspend tile init skipped:', err);
+      }
+    }
+
+    // 8-bit 灰階 PNG 編碼器（使用瀏覽器原生 DEFLATE 壓縮＋PNG Up 濾波器，大幅縮減黑白表格 PDF 體積且無 JPEG 毛邊）
+    const PNG_CRC_TABLE = (() => {
+      const tbl = new Uint32Array(256);
+      for (let n = 0; n < 256; n++) {
+        let c = n;
+        for (let k = 0; k < 8; k++) {
+          c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+        }
+        tbl[n] = c >>> 0;
+      }
+      return tbl;
+    })();
+
+    function pngCrc32(bytes, start = 0, len = bytes.length - start) {
+      let c = 0xffffffff;
+      const end = start + len;
+      for (let i = start; i < end; i++) {
+        c = PNG_CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+      }
+      return (c ^ 0xffffffff) >>> 0;
+    }
+
+    function makePngChunk(typeStr, dataBytes) {
+      const len = dataBytes.length;
+      const out = new Uint8Array(12 + len);
+      const dv = new DataView(out.buffer);
+      dv.setUint32(0, len, false);
+      out[4] = typeStr.charCodeAt(0);
+      out[5] = typeStr.charCodeAt(1);
+      out[6] = typeStr.charCodeAt(2);
+      out[7] = typeStr.charCodeAt(3);
+      out.set(dataBytes, 8);
+      dv.setUint32(8 + len, pngCrc32(out, 4, 4 + len), false);
+      return out;
+    }
+
+    async function canvasToGrayscalePngBytes(canvas) {
+      if (typeof CompressionStream !== 'function') return null;
+      const width = canvas.width;
+      const height = canvas.height;
+      if (!width || !height) return null;
+
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (!ctx) return null;
+      const rgba = ctx.getImageData(0, 0, width, height).data;
+
+      // 逐列轉為 8-bit 灰階（第 0 列用 Filter 0，其餘用 Filter 2 Up，讓點名表大量重複空格與直線壓縮率極大化）
+      const stride = width + 1;
+      const raw = new Uint8Array(height * stride);
+      const currRow = new Uint8Array(width);
+      const prevRow = new Uint8Array(width);
+
+      let src = 0;
+      for (let y = 0; y < height; y++) {
+        const rowOff = y * stride;
+        const useUp = y > 0;
+        raw[rowOff] = useUp ? 2 : 0;
+
+        for (let x = 0; x < width; x++) {
+          let g = (rgba[src] * 77 + rgba[src + 1] * 150 + rgba[src + 2] * 29) >> 8;
+          src += 4;
+          // 白底純化、黑線純化，中間灰階以 16 階量化保留字體反鋸齒同時大幅縮小檔案
+          if (g >= 242) g = 255;
+          else if (g <= 24) g = 0;
+          else g = Math.round(g / 17) * 17;
+
+          currRow[x] = g;
+          raw[rowOff + 1 + x] = useUp ? ((g - prevRow[x]) & 0xff) : g;
+        }
+        prevRow.set(currRow);
+      }
+
+      const compressedBuf = await new Response(
+        new Blob([raw]).stream().pipeThrough(new CompressionStream('deflate'))
+      ).arrayBuffer();
+      const idatData = new Uint8Array(compressedBuf);
+
+      // 確認為合法 RFC 1950 zlib 串流
+      if (idatData.length < 6 || (idatData[0] & 0x0f) !== 8) return null;
+
+      const ihdrData = new Uint8Array(13);
+      const ihdrView = new DataView(ihdrData.buffer);
+      ihdrView.setUint32(0, width, false);
+      ihdrView.setUint32(4, height, false);
+      ihdrData[8] = 8; // bit depth: 8
+      ihdrData[9] = 0; // color type: 0 (Grayscale)
+      ihdrData[10] = 0; // compression: deflate
+      ihdrData[11] = 0; // filter: adaptive
+      ihdrData[12] = 0; // interlace: none
+
+      const sig = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+      const ihdr = makePngChunk('IHDR', ihdrData);
+      const idat = makePngChunk('IDAT', idatData);
+      const iend = makePngChunk('IEND', new Uint8Array(0));
+
+      const png = new Uint8Array(sig.length + ihdr.length + idat.length + iend.length);
+      let offset = 0;
+      png.set(sig, offset); offset += sig.length;
+      png.set(ihdr, offset); offset += ihdr.length;
+      png.set(idat, offset); offset += idat.length;
+      png.set(iend, offset);
+      return png;
+    }
+
+    // 超過大頁數門檻時，引導使用者改用原生「快速列印 / 存向量 PDF」
+    function promptLargePdfChoice(pageCount) {
+      return new Promise(resolve => {
+        let settled = false;
+        const done = (choice) => { if (!settled) { settled = true; closeModal(); resolve(choice); } };
+        openModal({
+          title: '大量頁面建議改用原生向量 PDF',
+          size: 'max-w-lg',
+          bodyHtml: `
+            <div class="space-y-3 text-slate-700 leading-relaxed">
+              <p>本次共有 <strong class="text-slate-900">${pageCount} 頁</strong>（約 ${Math.ceil(pageCount / 2)} 張雙面 A4）：</p>
+              <ul class="space-y-2 text-xs sm:text-sm bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+                <li><strong class="text-forest-800">快速列印 / 存向量 PDF（推薦）</strong>：1～2 秒完成、檔案約 1～3 MB、真向量文字可搜尋，且 100% 支援本機罕見字與造字。</li>
+                <li><strong class="text-slate-800">直接下載 PDF</strong>：逐頁轉為輕量灰階無毛邊點陣圖，免開列印視窗，但 ${pageCount} 頁仍需約十多秒至數十秒。</li>
+              </ul>
+            </div>`,
+          footerHtml: `
+            <button type="button" id="lpdf-cancel" class="px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs sm:text-sm font-medium text-slate-700">取消</button>
+            <button type="button" id="lpdf-direct" class="px-3.5 py-2 rounded-lg border border-forest-600 bg-white hover:bg-forest-50 text-xs sm:text-sm font-semibold text-forest-800">仍要直接下載</button>
+            <button type="button" id="lpdf-native" class="px-4 py-2 rounded-lg bg-forest-700 hover:bg-forest-800 text-white text-xs sm:text-sm font-semibold">改用快速列印 / 存向量 PDF</button>
+          `,
+          onBind: (root) => {
+            root.querySelector('#lpdf-cancel').onclick = () => done('cancel');
+            root.querySelector('#lpdf-direct').onclick = () => done('direct');
+            root.querySelector('#lpdf-native').onclick = () => done('native');
+            root.querySelectorAll('[data-modal-close]').forEach(b => b.addEventListener('click', () => done('cancel')));
+          }
+        });
+      });
+    }
+
+    // 副軌道：直接匯出輕量多頁 A4 PDF（深度調優 html2canvas：ignoreElements 提速 ＋ 8-bit 灰階 PNG 無毛邊壓縮）
     async function exportPagesToPDF(pages) {
       if (!pages.length) return;
       if (typeof window.html2canvas !== 'function' || !window.jspdf || !window.jspdf.jsPDF) {
         const useFallback = await confirmModal(
-          'PDF 轉檔元件（html2canvas / jsPDF）尚未載入完成或被網路阻擋。\n\n是否先改用瀏覽器內建「列印 / 另存 PDF」功能？',
-          { title: '無法直接匯出 PDF', confirmText: '改用瀏覽器列印' }
+          'PDF 轉檔元件（html2canvas / jsPDF）尚未載入完成或被網路阻擋。\n\n是否改用「快速列印 / 存向量 PDF」功能？',
+          { title: '無法直接下載 PDF', confirmText: '改用快速列印 / 存向量 PDF' }
         );
         if (useFallback) await executeBatchPrint(pages);
         return;
       }
 
-      if (pages.length > 80) {
-        const ok = await confirmModal(
-          `本次準備直接匯出 ${pages.length} 頁 PDF（約 ${Math.ceil(pages.length / 2)} 張雙面 A4）。\n頁數較多時逐頁轉檔可能需要 30～90 秒並佔用較多記憶體；建議可於「列印設定」分年級或分週匯出。\n\n是否仍直接匯出全部 ${pages.length} 頁？`,
-          { title: '大量匯出 PDF 提醒', confirmText: '繼續匯出 PDF' }
-        );
-        if (!ok) return;
+      if (pages.length > PDF_DIRECT_GUIDE_THRESHOLD) {
+        const choice = await promptLargePdfChoice(pages.length);
+        if (choice === 'cancel') return;
+        if (choice === 'native') {
+          await executeBatchPrint(pages);
+          return;
+        }
       }
 
-      const sem = getActiveSem();
+      ensureSuspendTileStyle();
+
       const staging = document.getElementById('pdf-staging');
       const { jsPDF } = window.jspdf;
       const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
-      const scale = pages.length > 100 ? 1.5 : (pages.length > 40 ? 1.75 : 2);
+      // 搭配 8-bit 灰階 PNG（無 JPEG 雜訊），1.45～1.65 倍率即可兼顧清晰度與高速輸出
+      const scale = pages.length > 40 ? 1.45 : 1.65;
+      const startedAt = performance.now();
       let cancelled = false;
+      let grayscalePngSupported = typeof CompressionStream === 'function';
+      let usedGrayscalePng = false;
+
+      // 過濾背景操作介面與 Modal，避免 html2canvas 每頁重複 clone 整顆 #app DOM
+      const ignoreNonStaging = (el) => {
+        const id = el && el.id;
+        return id === 'app' || id === 'modal-root' || id === 'toast-container' || id === 'print-root';
+      };
 
       openModal({
-        title: '正在直接匯出 PDF',
+        title: '正在直接下載輕量 PDF',
         size: 'max-w-md',
         bodyHtml: `
           <div class="space-y-3 py-1">
@@ -2468,7 +2670,7 @@
             <div class="w-full h-3 bg-slate-100 rounded-full overflow-hidden border border-slate-200">
               <div id="pdf-prog-bar" class="h-full bg-forest-700 transition-all duration-150" style="width:0%"></div>
             </div>
-            <p class="text-xs text-slate-500">完成後將自動下載 .pdf 檔案，匯出期間請勿關閉此分頁。</p>
+            <p class="text-xs text-slate-500">已啟用輕量灰階無毛邊壓縮；完成後將自動下載 .pdf 檔案，匯出期間請勿關閉此分頁。</p>
           </div>`,
         footerHtml: `<button type="button" id="pdf-cancel-btn" class="px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs sm:text-sm font-medium text-slate-700">取消匯出</button>`,
         onBind: (root) => {
@@ -2489,25 +2691,50 @@
           const p = pages[i];
           const sideText = p.side === 'front' ? '正面' : '背面';
           if (lblEl) lblEl.textContent = `正在轉檔第 ${i + 1} / ${pages.length} 頁（第 ${p.week} 週 ${p.clsObj.grade}年${p.clsObj.cls}班 ${sideText}）`;
-          if (barEl) barEl.style.width = `${Math.round(((i + 0.2) / pages.length) * 100)}%`;
+          if (barEl) barEl.style.width = `${Math.round(((i + 0.15) / pages.length) * 100)}%`;
 
           staging.innerHTML = renderSheetPageHTML(p, false);
           const pageEl = staging.firstElementChild;
-          await new Promise(r => requestAnimationFrame(() => setTimeout(r, 15)));
+          await new Promise(r => requestAnimationFrame(r));
 
           const canvas = await window.html2canvas(pageEl, {
             scale,
             backgroundColor: '#ffffff',
             useCORS: true,
             logging: false,
+            imageTimeout: 0,
+            removeContainer: true,
             scrollX: 0,
             scrollY: 0,
             width: pageEl.offsetWidth,
-            height: pageEl.offsetHeight
+            height: pageEl.offsetHeight,
+            ignoreElements: ignoreNonStaging
           });
-          const imgData = canvas.toDataURL('image/jpeg', 0.88);
+
           if (i > 0) pdf.addPage('a4', 'portrait');
-          pdf.addImage(imgData, 'JPEG', 0, 0, 210, 297, undefined, 'FAST');
+
+          // 優先轉為 8-bit 灰階 PNG（極小且線條銳利無毛邊）；若瀏覽器或 jsPDF 不支援則自動退回輕量 JPEG
+          let added = false;
+          if (grayscalePngSupported) {
+            try {
+              const pngBytes = await canvasToGrayscalePngBytes(canvas);
+              if (pngBytes) {
+                pdf.addImage(pngBytes, 'PNG', 0, 0, 210, 297);
+                usedGrayscalePng = true;
+                added = true;
+              } else {
+                grayscalePngSupported = false;
+              }
+            } catch (encErr) {
+              console.warn('Grayscale PNG encode fallback to JPEG:', encErr);
+              grayscalePngSupported = false;
+            }
+          }
+
+          if (!added) {
+            const imgData = canvas.toDataURL('image/jpeg', 0.72);
+            pdf.addImage(imgData, 'JPEG', 0, 0, 210, 297, undefined, 'FAST');
+          }
 
           // 立即釋放單頁 Canvas 記憶體，避免大量頁數造成瀏覽器卡頓
           canvas.width = 0;
@@ -2522,24 +2749,31 @@
           return;
         }
 
-        const scopeTag = state.pr.scope === 'grade'
-          ? `${state.pr.scopeGrade}年級`
-          : state.pr.scope === 'pick'
-            ? `${getTargetClassesForPrint().length}班`
-            : '全校';
-        const liveTag = state.pr.timetableSource === 'ispace_live' ? '_即時' : '';
-        const weekTag = state.pr.weekEnd > state.pr.weekStart
-          ? `W${state.pr.weekStart}-W${state.pr.weekEnd}`
-          : `W${state.pr.weekStart}`;
-        const fn = `點名表_${sem.id}_${weekTag}_${scopeTag}${liveTag}.pdf`.replace(/[\\/:*?"<>|]/g, '_');
+        const fn = buildExportFilename('pdf');
+        const pdfBlob = pdf.output('blob');
+        const blobUrl = URL.createObjectURL(pdfBlob);
+        const a = document.createElement('a');
+        a.href = blobUrl;
+        a.download = fn;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 3000);
 
-        pdf.save(fn);
+        const sizeText = pdfBlob.size >= 1048576
+          ? `${(pdfBlob.size / 1048576).toFixed(2)} MB`
+          : `${Math.max(1, Math.round(pdfBlob.size / 1024))} KB`;
+        const secText = ((performance.now() - startedAt) / 1000).toFixed(1);
+
         closeModal();
         const classCount = getTargetClassesForPrint().length;
         const sortLabel = state.pr.sortOrder === 'class' ? '依班級排序' : '依週次排序';
         const srcLabel = state.pr.timetableSource === 'ispace_live' ? 'ispace 即時' : '系統快照';
-        await addLog('匯出 PDF', `第 ${state.pr.weekStart}～${state.pr.weekEnd} 週、${classCount} 班、共 ${pages.length} 頁（${sortLabel}／${srcLabel}）`);
-        toast(`已直接匯出 ${fn}`, 'success');
+        await addLog(
+          '直接下載 PDF',
+          `第 ${state.pr.weekStart}～${state.pr.weekEnd} 週、${classCount} 班、共 ${pages.length} 頁（${sortLabel}／${srcLabel}／${usedGrayscalePng ? '灰階PNG' : 'JPEG'} ${sizeText}）`
+        );
+        toast(`已下載 ${fn}（${sizeText}，耗時 ${secText} 秒）`, 'success');
       } catch (err) {
         console.error('PDF export error:', err);
         staging.innerHTML = '';
@@ -2548,31 +2782,63 @@
       }
     }
 
-    // 備援：僅於 PDF 轉檔元件無法載入時呼叫瀏覽器內建列印
+    // 主軌道：瀏覽器原生向量列印 / 另存 PDF（1～2 秒完成、1～3 MB 真向量、100% 支援造字與自動帶檔名）
+    let activePrintCleanup = null;
+
     async function executeBatchPrint(pages) {
       if (!pages.length) return;
       if (pages.length > PRINT_CONFIRM_THRESHOLD) {
         const ok = await confirmModal(
-          `本次共準備列印 ${pages.length} 頁（約 ${Math.ceil(pages.length / 2)} 張雙面 A4）。\n頁數較多時瀏覽器排版可能需要幾秒鐘，或建議先於「列印設定」改用單一年級／分批週次。\n\n是否仍繼續一次輸出全部 ${pages.length} 頁？`,
-          { title: '大量列印提醒', confirmText: '繼續產生列印預覽' }
+          `本次共準備列印 ${pages.length} 頁（約 ${Math.ceil(pages.length / 2)} 張雙面 A4）。\n頁數極多時瀏覽器排版可能需要幾秒鐘，或建議先於「列印設定」改用單一年級／分批週次。\n\n是否仍繼續一次輸出全部 ${pages.length} 頁？`,
+          { title: '超大量列印提醒', confirmText: '繼續產生列印預覽' }
         );
         if (!ok) return;
       }
 
+      // 若前一次列印尚未觸發 afterprint（例如部分行動裝置），先安全復原標題與容器
+      if (typeof activePrintCleanup === 'function') {
+        activePrintCleanup();
+      }
+
       const printRoot = document.getElementById('print-root');
-      toast(`正在排版全部 ${pages.length} 頁，請稍候…`, 'info');
+      toast(`正在建立 ${pages.length} 頁真向量列印版面…`, 'info');
 
-      await new Promise(r => setTimeout(r, 40));
-      printRoot.innerHTML = pages.map(p => renderSheetPageHTML(p, false)).join('');
+      try {
+        if (document.fonts && document.fonts.ready) {
+          await document.fonts.ready;
+        }
+        await new Promise(r => requestAnimationFrame(r));
+        printRoot.innerHTML = pages.map(p => renderSheetPageHTML(p, false)).join('');
 
-      const classCount = getTargetClassesForPrint().length;
-      const sortLabel = state.pr.sortOrder === 'class' ? '依班級排序' : '依週次排序';
-      await addLog('列印 / 存 PDF', `第 ${state.pr.weekStart}～${state.pr.weekEnd} 週、${classCount} 班、共 ${pages.length} 頁（${sortLabel}）`);
+        // 暫時置換頁面標題，使瀏覽器「另存為 PDF」自動帶出標準檔名
+        const prevTitle = document.title;
+        document.title = buildExportFilename('');
 
-      setTimeout(() => {
-        window.print();
-        setTimeout(() => { printRoot.innerHTML = ''; }, 1500);
-      }, 150);
+        let cleaned = false;
+        const cleanup = () => {
+          if (cleaned) return;
+          cleaned = true;
+          document.title = prevTitle;
+          printRoot.innerHTML = '';
+          window.removeEventListener('afterprint', cleanup);
+          if (activePrintCleanup === cleanup) activePrintCleanup = null;
+        };
+        activePrintCleanup = cleanup;
+        window.addEventListener('afterprint', cleanup);
+
+        const classCount = getTargetClassesForPrint().length;
+        const sortLabel = state.pr.sortOrder === 'class' ? '依班級排序' : '依週次排序';
+        const srcLabel = state.pr.timetableSource === 'ispace_live' ? 'ispace 即時' : '系統快照';
+        addLog('快速列印 / 存向量 PDF', `第 ${state.pr.weekStart}～${state.pr.weekEnd} 週、${classCount} 班、共 ${pages.length} 頁（${sortLabel}／${srcLabel}）`);
+
+        setTimeout(() => {
+          window.print();
+        }, 120);
+      } catch (err) {
+        console.error('executeBatchPrint error:', err);
+        if (typeof activePrintCleanup === 'function') activePrintCleanup();
+        toast(`建立列印預覽失敗：${err.message || err}`, 'error');
+      }
     }
 
     async function exportPagesToExcel(pages) {
@@ -3464,143 +3730,151 @@
                 <label class="block text-xs text-slate-500 mb-1">角色</label>
                 <select id="wl-new-role" class="h-10 px-3 rounded-xl border border-slate-300 bg-white text-sm">
                   <option value="operator">列印操作員</option>
-                  <option value="reader">唯讀查詢員（僅查名冊）</option>
+                  <option value="reader">唯讀查詢員（跨系統 API）</option>
                   <option value="admin">管理員</option>
                 </select>
               </div>
-              <button type="button" id="wl-add" class="h-10 px-4 rounded-xl bg-forest-700 hover:bg-forest-800 text-white text-sm font-semibold">新增白名單</button>
+              <button type="button" id="wl-add-btn" class="h-10 px-4 rounded-xl bg-forest-700 hover:bg-forest-800 text-white text-sm font-semibold">新增帳號</button>
             </div>
           </section>
 
-          <!-- 3. 跨系統名冊分享與公開統計摘要（方案 B 雙層分流） -->
-          <section class="bg-white border border-slate-200 rounded-2xl p-5 space-y-3.5 shadow-sm">
+          <!-- 3. 跨系統串接與公開統計摘要（roster-api.js） -->
+          <section class="bg-white border border-slate-200 rounded-2xl p-5 space-y-4 shadow-sm">
             <div class="flex flex-wrap items-start justify-between gap-3">
-              <div class="space-y-1">
-                <h2 class="font-bold text-slate-900 text-sm sm:text-base">跨系統名冊分享與公開統計摘要</h2>
-                <p class="text-xs text-slate-500 leading-relaxed">
-                  <strong>第 1 層（免登入公開）</strong>：每次異動名冊或學期設定會自動將「<strong>當前學期</strong>」各班人數統計同步至 <code class="px-1 py-0.5 bg-slate-100 rounded">/public_roster_summary</code>（不含學生姓名與具體空號座號）。<br/>
-                  <strong>第 2 層（授權唯讀）</strong>：其他 GitHub Pages 網頁引入 <code class="px-1 py-0.5 bg-slate-100 rounded">roster-api.js</code>，經白名單驗證後可唯讀完整名冊。
+              <div>
+                <h2 class="font-bold text-slate-900 text-sm sm:text-base">跨系統串接與公開統計摘要（API）</h2>
+                <p class="text-xs text-slate-500 mt-1 leading-relaxed">
+                  供校內其他系統以 <code class="px-1 py-0.5 bg-slate-100 rounded font-mono">roster-api.js</code> 串接：
+                  <strong>公開統計摘要</strong>僅含當前學期（${esc(sem.id)}）班級數與人數，<strong>完全不含任何姓名與座號個資</strong>，可直接免登入讀取；
+                  <strong>完整名冊 API</strong> 則須登入白名單（<code class="px-1 py-0.5 bg-slate-100 rounded">admin / operator / reader</code>）才能查詢。
                 </p>
               </div>
-              <button type="button" id="sys-publish-summary" ${state.sys.publishingSummary ? 'disabled' : ''} class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-forest-700 hover:bg-forest-800 text-white text-xs font-semibold shadow-sm disabled:opacity-50 shrink-0">
-                ${ICONS.refresh} ${state.sys.publishingSummary ? '發布中…' : '重新發布公開統計摘要'}
+              <span class="px-2.5 py-1 rounded-full text-xs font-semibold shrink-0 ${pubInSync ? 'bg-forest-100 text-forest-800' : 'bg-amber-100 text-amber-800'}">
+                ${pubInSync ? '已與當前名冊同步' : (pubMeta ? '摘要待更新' : '尚未發布')}
+              </span>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+              <div class="bg-slate-50 border border-slate-200 rounded-xl p-3">
+                <div class="text-slate-500">已發布學期</div>
+                <div class="font-bold text-slate-900 text-sm mt-0.5 tabular-nums">${pubMeta?.semesterId ? esc(pubMeta.semesterId) : '—'}</div>
+              </div>
+              <div class="bg-slate-50 border border-slate-200 rounded-xl p-3">
+                <div class="text-slate-500">已發布班數 / 人數</div>
+                <div class="font-bold text-slate-900 text-sm mt-0.5 tabular-nums">
+                  ${pubMeta ? `${pubMeta.totalClasses} 班 / ${pubMeta.totalStudents} 人` : '—'}
+                </div>
+              </div>
+              <div class="bg-slate-50 border border-slate-200 rounded-xl p-3">
+                <div class="text-slate-500">最後發布時間</div>
+                <div class="font-medium text-slate-800 mt-0.5 tabular-nums">${pubMeta?.updatedAt ? esc(formatDateTimeTW(pubMeta.updatedAt)) : '—'}</div>
+              </div>
+            </div>
+
+            <div class="flex flex-wrap gap-2">
+              <button type="button" id="sys-publish-summary" ${state.sys.publishingSummary ? 'disabled' : ''} class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-forest-700 hover:bg-forest-800 text-white text-sm font-semibold disabled:opacity-50">
+                ${ICONS.refresh} ${state.sys.publishingSummary ? '發布中…' : '立即重發公開統計摘要'}
+              </button>
+              <button type="button" id="sys-copy-sdk" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-sm font-medium text-slate-700">
+                ${ICONS.copy} 複製 SDK 引用標籤
+              </button>
+              <button type="button" id="sys-copy-rest" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-sm font-medium text-slate-700">
+                ${ICONS.copy} 複製公開摘要 JSON 網址
               </button>
             </div>
-
-            <div class="bg-slate-50 border border-slate-200 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-              ${pubMeta ? `
-                <div class="space-y-0.5 text-slate-700 tabular-nums">
-                  <div>
-                    目前公開摘要：<strong>${esc(pubMeta.semesterId)}</strong>${pubMeta.year && pubMeta.term ? `（${pubMeta.year} 學年度第 ${pubMeta.term} 學期）` : ''} · <strong>${pubMeta.totalClasses}</strong> 班 · <strong>${pubMeta.totalStudents}</strong> 人
-                    <span class="ml-1.5 px-2 py-0.5 rounded-full text-[11px] font-semibold ${pubInSync ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}">
-                      ${isSemIdMismatch ? `代碼不一致（${esc(state.settings.activeSemesterId)} → ${esc(expectedSemId)}）` : (pubInSync ? '與當前名冊一致' : '待更新（請重新發布）')}
-                    </span>
-                  </div>
-                  <div class="text-slate-500">最後發布時間：${esc(formatDateTimeTW(pubMeta.updatedAt))}</div>
-                </div>
-              ` : `
-                <div class="text-amber-800 font-medium">尚未發布公開統計摘要（請先發佈新版 database.rules.json 後，點擊右上角按鈕完成首次發布）</div>
-              `}
-            </div>
-
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs">
-              <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-1.5">
-                <div class="font-semibold text-slate-700">共用唯讀 SDK（roster-api.js）</div>
-                <div class="flex items-center gap-2">
-                  <code class="flex-1 truncate font-mono text-[11px] text-slate-600 bg-white border border-slate-200 rounded-lg px-2 py-1">${esc(ROSTER_API_URL)}</code>
-                  <button type="button" id="sys-copy-api-url" class="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 font-medium">${ICONS.copy} 複製</button>
-                </div>
-              </div>
-              <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-1.5">
-                <div class="font-semibold text-slate-700">公開統計摘要 REST 端點（免登入 JSON）</div>
-                <div class="flex items-center gap-2">
-                  <code class="flex-1 truncate font-mono text-[11px] text-slate-600 bg-white border border-slate-200 rounded-lg px-2 py-1">${esc(PUBLIC_SUMMARY_URL)}</code>
-                  <button type="button" id="sys-copy-summary-url" class="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 font-medium">${ICONS.copy} 複製</button>
-                </div>
-              </div>
+            <div class="bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-[11px] font-mono text-slate-600 break-all space-y-1">
+              <div><span class="text-slate-400">SDK：</span>&lt;script src="${esc(ROSTER_API_URL)}" defer&gt;&lt;/script&gt;</div>
+              <div><span class="text-slate-400">REST：</span>${esc(PUBLIC_SUMMARY_URL)}</div>
             </div>
           </section>
 
           <!-- 4. 科目簡稱對照表 -->
           <section class="bg-white border border-slate-200 rounded-2xl p-5 space-y-4 shadow-sm">
             <div>
-              <h2 class="font-bold text-slate-900 text-sm sm:text-base">科目簡稱對照表</h2>
-              <p class="text-xs text-slate-500 mt-1">科目列每格約 5.5mm 寬、15mm 高，採雙字直排簡稱；2 字科目不變。早讀、午休、第 8 節不帶科目。</p>
+              <h2 class="font-bold text-slate-900 text-sm sm:text-base">科目簡稱對照表（3 字以上雙字直排）</h2>
+              <p class="text-xs text-slate-500 mt-1">用於點名表科目欄：1～2 字原樣直排，3 字以上查此表；未列於此表者預設取前 2 字。</p>
             </div>
             ${hasLegacyAbbr ? `
               <div class="bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900">
-                <span>偵測到資料庫中尚存舊科目鍵「<strong>英閱讀</strong>」，是否直接修正為「<strong>英閱繪 → 英閱</strong>」？</span>
-                <button type="button" id="ab-fix-legacy" class="px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold">一鍵修正為英閱繪</button>
+                <span>偵測到舊版鍵名「<strong>英閱讀</strong>」，建議一鍵修正為 ispace 課表正式名稱「<strong>英閱繪 → 英閱</strong>」。</span>
+                <button type="button" id="abbr-fix-eng" class="px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold">一鍵修正</button>
               </div>
             ` : ''}
-            <div class="flex flex-wrap gap-2">
-              ${abbrEntries.map(([full, sh]) => `
-                <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#f3f5f4] border border-slate-200 text-xs sm:text-sm text-slate-800">
-                  <span>${esc(full)} → <strong>${esc(sh)}</strong></span>
-                  <button type="button" data-ab-del="${esc(full)}" class="text-slate-500 hover:text-rose-700 underline text-xs ml-0.5">刪除</button>
-                </span>
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+              ${abbrEntries.map(([full, short]) => `
+                <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-slate-200 bg-slate-50/70">
+                  <span class="text-sm text-slate-800 truncate">${esc(full)}</span>
+                  <div class="flex items-center gap-1.5 shrink-0">
+                    <span class="text-slate-400 text-xs">→</span>
+                    <input type="text" data-abbr-val="${esc(full)}" value="${esc(short)}" maxlength="4" class="w-16 h-8 px-2 rounded-lg border border-slate-300 bg-white text-center text-sm font-medium" />
+                    <button type="button" data-abbr-del="${esc(full)}" title="刪除" class="p-1 text-slate-400 hover:text-rose-600">×</button>
+                  </div>
+                </div>
               `).join('')}
             </div>
-            <div class="flex flex-wrap items-end gap-2.5 pt-1">
-              <div>
-                <label class="block text-xs text-slate-500 mb-1">科目全名</label>
-                <input type="text" id="ab-full" placeholder="例：自然科學" class="h-10 px-3 rounded-xl border border-slate-300 text-sm w-44" />
-              </div>
-              <div>
-                <label class="block text-xs text-slate-500 mb-1">雙字簡稱</label>
-                <input type="text" id="ab-short" placeholder="例：自然" maxlength="2" class="h-10 px-3 rounded-xl border border-slate-300 text-sm w-28" />
-              </div>
-              <button type="button" id="ab-add" class="h-10 px-4 rounded-xl bg-forest-700 hover:bg-forest-800 text-white text-sm font-semibold">新增／更新</button>
+            <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
+              <input type="text" id="abbr-new-full" placeholder="完整科目名" class="h-10 px-3 rounded-xl border border-slate-300 text-sm w-44" />
+              <span class="text-slate-400 text-sm">→</span>
+              <input type="text" id="abbr-new-short" placeholder="簡稱（2 字）" maxlength="4" class="h-10 px-3 rounded-xl border border-slate-300 text-sm w-32" />
+              <button type="button" id="abbr-add-btn" class="h-10 px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-sm font-medium text-slate-700">新增對照</button>
+              <button type="button" id="abbr-save-btn" class="h-10 px-4 rounded-xl bg-forest-700 hover:bg-forest-800 text-white text-sm font-semibold">儲存全部</button>
             </div>
           </section>
 
-          <!-- 5. 全校課表 / 配課匯入與 ispace 同步快照 -->
-          <section class="bg-white border border-slate-200 rounded-2xl p-5 space-y-3 shadow-sm">
+          <!-- 5. 課表來源（一鍵同步 ispace campus-api.js ＋ 備援匯入） -->
+          <section class="bg-white border border-slate-200 rounded-2xl p-5 space-y-4 shadow-sm">
             <div class="flex flex-wrap items-start justify-between gap-3">
-              <div class="space-y-1">
-                <h2 class="font-bold text-slate-900 text-sm sm:text-base">全校課表快照與 ispace 同步</h2>
-                <p class="text-xs text-slate-500 leading-relaxed">
-                  目前學期快照已儲存 <strong class="text-slate-800">${ttCount}</strong> 個班級的週一～五第 1～7 節課表。可一鍵從 <strong>ispace</strong> 唯讀公開課表同步快照（自動略過非普通班、剝離教師姓名、攔截未收錄簡稱），或改用 Excel 匯入。
+              <div>
+                <h2 class="font-bold text-slate-900 text-sm sm:text-base">課表同步（ispace campus-api.js）</h2>
+                <p class="text-xs text-slate-500 mt-1 leading-relaxed">
+                  直接透過公開 API 唯讀取得各普通班週一～五第 1～7 節課表，自動清洗教師括號並過濾特教／行政與敏感欄位。
+                  目前學期快照：<strong class="text-slate-800">${ttCount}</strong> 班${syncMeta?.syncedAt ? `（上次同步：${esc(formatDateTimeTW(syncMeta.syncedAt))}）` : ''}。
                 </p>
-                ${syncMeta?.syncedAt ? `
-                  <p class="text-[11px] text-slate-500 tabular-nums">
-                    上次同步：${esc(formatDateTimeTW(syncMeta.syncedAt))}（${esc(syncMeta.classCount || ttCount)} 班、${esc(syncMeta.lessonCount || 0)} 堂 · 操作者 ${esc(syncMeta.syncedBy || '—')}）
-                    ${syncMeta.sourceUpdatedAtMs ? ` · 來源 updatedAt：${esc(formatDateTimeTW(syncMeta.sourceUpdatedAtMs))}` : ''}
-                  </p>
-                ` : ''}
               </div>
-              <div class="flex flex-wrap gap-2">
-                <button type="button" id="tt-sync-ispace" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-forest-700 hover:bg-forest-800 text-white text-xs font-semibold shadow-sm">
-                  ${ICONS.refresh} 從 ispace 同步課表
-                </button>
-                <label class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-xs font-semibold cursor-pointer">
-                  ${ICONS.upload} 上傳課表 Excel
-                  <input type="file" id="tt-excel-input" accept=".xlsx,.xls,.csv" class="hidden" />
-                </label>
-                <button type="button" id="tt-gen-demo" class="px-3.5 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-xs font-semibold">為現有班級產生示範課表</button>
-                <button type="button" id="tt-clear" ${ttCount === 0 ? 'disabled' : ''} class="px-3.5 py-2 rounded-xl border border-rose-200 text-rose-700 hover:bg-rose-50 text-xs font-semibold disabled:opacity-40">清除課表</button>
+              <div class="text-right text-[11px] text-slate-400 leading-relaxed">
+                ${syncMeta?.sourceUpdatedAtMs ? `來源時間：${esc(formatDateTimeTW(syncMeta.sourceUpdatedAtMs))}<br/>` : ''}
+                ${syncMeta?.syncedBy ? `執行者：${esc(syncMeta.syncedBy)}` : ''}
               </div>
             </div>
+            <div class="flex flex-wrap gap-2.5">
+              <button type="button" id="sys-sync-ispace" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-forest-700 hover:bg-forest-800 text-white text-sm font-semibold shadow-sm">
+                ${ICONS.refresh} 從 ispace 同步最新課表
+              </button>
+              <label class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-sm font-medium text-slate-700 cursor-pointer">
+                ${ICONS.upload} 上傳 JSON 備援
+                <input type="file" id="sys-tt-json" accept=".json" class="hidden" />
+              </label>
+              <label class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-sm font-medium text-slate-700 cursor-pointer">
+                ${ICONS.upload} 匯入課表 Excel 備援
+                <input type="file" id="sys-tt-excel" accept=".xlsx,.xls,.csv" class="hidden" />
+              </label>
+            </div>
+            <p class="text-[11px] text-slate-400">
+              備援：若 ispace 暫時無法連線，仍可手動上傳 <code class="px-1 py-0.5 bg-slate-100 rounded">classroom.json</code>（亦相容完整備份檔中的公開教室節點）或 Excel（年級 / 班級 / 星期 / 節次 / 科目）。
+            </p>
           </section>
 
-          <!-- 6. 名冊快照（匯入覆寫前自動保存） -->
+          <!-- 6. 名冊快照與復原 -->
           <section class="bg-white border border-slate-200 rounded-2xl p-5 space-y-3 shadow-sm">
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <h2 class="font-bold text-slate-900 text-sm sm:text-base">名冊快照（匯入覆寫前自動保存）</h2>
-              <button type="button" id="sn-create" class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold">立即手動快照</button>
+              <div>
+                <h2 class="font-bold text-slate-900 text-sm sm:text-base">名冊快照與復原</h2>
+                <p class="text-xs text-slate-500 mt-0.5">每次匯入取代名冊前自動保存一筆舊版快照，可隨時手動還原或下載 JSON 備份。</p>
+              </div>
+              <button type="button" id="sys-manual-snap" class="px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700">立即建立快照</button>
             </div>
-            ${snapEntries.length === 0 ? `<p class="text-xs text-slate-400">尚無快照；匯入名冊覆寫前會自動建立。</p>` : `
-              <div class="divide-y divide-slate-100">
-                ${snapEntries.map(([id, sn]) => `
+            ${snapEntries.length === 0 ? `<div class="py-6 text-center text-sm text-slate-400">尚無名冊快照</div>` : `
+              <div class="divide-y divide-slate-100 max-h-64 overflow-y-auto">
+                ${snapEntries.map(([sid, sn]) => `
                   <div class="py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
                     <div>
-                      <div class="font-semibold text-slate-800">${esc(sn.reason || '名冊快照')}</div>
-                      <div class="text-slate-500 tabular-nums">${esc(sn.semId)} · ${sn.classCount} 班 · ${sn.studentCount} 人 · ${esc(formatDateTimeTW(sn.createdAt))} · ${esc(sn.createdBy)}</div>
+                      <span class="font-semibold text-slate-800">${esc(formatDateTimeTW(sn.createdAt))}</span>
+                      <span class="ml-2 px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">${esc(sn.semId)}</span>
+                      <span class="ml-2 text-slate-500">${sn.classCount} 班 · ${sn.studentCount} 人 · ${esc(sn.reason || '')}</span>
                     </div>
                     <div class="flex gap-1.5">
-                      <button type="button" data-sn-dl="${esc(id)}" class="px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 font-medium">下載 JSON</button>
-                      <button type="button" data-sn-restore="${esc(id)}" class="px-2.5 py-1 rounded-lg border border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100 font-medium">還原至此快照</button>
-                      <button type="button" data-sn-del="${esc(id)}" class="px-2.5 py-1 rounded-lg border border-rose-200 text-rose-700 hover:bg-rose-50 font-medium">刪除</button>
+                      <button type="button" data-snap-restore="${esc(sid)}" class="px-2.5 py-1 rounded-lg bg-forest-50 border border-forest-200 text-forest-800 hover:bg-forest-100 font-semibold">還原此版本</button>
+                      <button type="button" data-snap-dl="${esc(sid)}" class="px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-50">下載</button>
                     </div>
                   </div>
                 `).join('')}
@@ -3613,265 +3887,221 @@
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="space-y-0.5">
                 <h2 class="font-bold text-slate-900 text-sm sm:text-base">操作紀錄</h2>
-                <p class="text-[11px] text-slate-500">記錄管理員與列印操作員之登入（主動登入與新分頁恢復，同分頁重整不重複記錄）與各項操作，顯示最新 ${LOG_FETCH_LIMIT} 筆。</p>
+                <p class="text-xs text-slate-500">顯示最新 ${LOG_FETCH_LIMIT} 筆紀錄，包含帳號登入、名冊匯入與列印匯出軌跡。</p>
               </div>
-              <div class="flex flex-wrap items-center gap-1.5">
-                <div class="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs">
-                  <button type="button" data-log-filter="all" class="px-2.5 py-1 rounded-md font-medium transition ${logFilter === 'all' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}">全部 (${allLogEntries.length})</button>
-                  <button type="button" data-log-filter="login" class="px-2.5 py-1 rounded-md font-medium transition ${logFilter === 'login' ? 'bg-white text-sky-800 shadow-sm' : 'text-slate-600 hover:text-slate-900'}">登入紀錄 (${loginLogCount})</button>
-                  <button type="button" data-log-filter="other" class="px-2.5 py-1 rounded-md font-medium transition ${logFilter === 'other' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}">其他操作 (${otherLogCount})</button>
-                </div>
-                <button type="button" id="sys-refresh-logs" class="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-600 hover:bg-slate-50">重新整理</button>
+              <div class="flex flex-wrap items-center gap-1.5 text-xs">
+                <button type="button" data-log-filter="all" class="px-3 py-1.5 rounded-lg border font-medium transition ${logFilter === 'all' ? 'bg-forest-700 text-white border-forest-700' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'}">全部 (${allLogEntries.length})</button>
+                <button type="button" data-log-filter="login" class="px-3 py-1.5 rounded-lg border font-medium transition ${logFilter === 'login' ? 'bg-sky-700 text-white border-sky-700' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'}">僅登入 (${loginLogCount})</button>
+                <button type="button" data-log-filter="other" class="px-3 py-1.5 rounded-lg border font-medium transition ${logFilter === 'other' ? 'bg-slate-700 text-white border-slate-700' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'}">其他操作 (${otherLogCount})</button>
+                <button type="button" id="sys-refresh-logs" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-600" title="重新讀取紀錄">${ICONS.refresh}</button>
               </div>
             </div>
-            ${filteredLogs.length === 0 ? `<p class="text-xs text-slate-400 py-4 text-center">${logFilter === 'login' ? '尚無登入紀錄。' : '尚無符合條件的紀錄。'}</p>` : `
-              <div class="divide-y divide-slate-100 max-h-80 overflow-y-auto pr-1">
+            ${filteredLogs.length === 0 ? `<div class="py-6 text-center text-sm text-slate-400">尚無符合條件的紀錄</div>` : `
+              <div class="divide-y divide-slate-100 max-h-80 overflow-y-auto">
                 ${filteredLogs.map(l => {
                   const isLogin = l.action === '登入系統';
+                  const chipCls = isLogin
+                    ? 'bg-sky-50 text-sky-800 border border-sky-200'
+                    : 'bg-slate-100 text-slate-800 border border-slate-200';
                   return `
-                    <div class="py-2.5 text-xs space-y-0.5">
-                      <div class="flex flex-wrap items-center gap-1">
-                        ${isLogin
-                          ? `<span class="px-1.5 py-0.5 rounded bg-sky-50 text-sky-800 border border-sky-200 font-semibold">${esc(l.action)}</span>`
-                          : `<strong class="text-slate-900">${esc(l.action)}</strong>`}
-                        <span class="text-slate-400">·</span>
-                        <span class="text-slate-600">${esc(getRoleLabel(l.actorRole))}（${esc(l.actorName || l.actorEmail)}）</span>
-                        <span class="text-slate-400">·</span>
-                        <span class="text-slate-500 tabular-nums">${esc(formatDateTimeTW(l.createdAt))}</span>
-                      </div>
-                      <div class="text-slate-600">${esc(l.detail)}</div>
-                    </div>`;
+                  <div class="py-2.5 flex flex-wrap items-baseline justify-between gap-2 text-xs">
+                    <div class="flex flex-wrap items-center gap-2">
+                      <span class="px-2 py-0.5 rounded-md font-semibold ${chipCls}">${esc(l.action)}</span>
+                      <span class="text-slate-700 break-all">${esc(l.detail)}</span>
+                    </div>
+                    <div class="text-slate-400 whitespace-nowrap tabular-nums">
+                      ${esc(l.actorEmail || l.actorName || '')}（${esc(getRoleLabel(l.actorRole))}）· ${esc(formatDateTimeTW(l.createdAt))}
+                    </div>
+                  </div>`;
                 }).join('')}
               </div>
             `}
           </section>
 
-          <!-- 測試快捷工具 -->
-          <section class="bg-slate-50 border border-slate-200 rounded-2xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
-            <span>需要快速體驗完整雙面點名表、空號、長姓名、假日停課與課表？</span>
-            <button type="button" id="sys-load-demo" class="px-3.5 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-forest-50 hover:border-forest-400 font-semibold text-slate-700">載入示範資料（測試用）</button>
+          <!-- 8. 整庫備份與測試工具 -->
+          <section class="bg-white border border-slate-200 rounded-2xl p-5 flex flex-wrap items-center justify-between gap-3 shadow-sm">
+            <div>
+              <h2 class="font-bold text-slate-900 text-sm sm:text-base">資料庫備份與示範資料</h2>
+              <p class="text-xs text-slate-500 mt-0.5">建議定期匯出整庫 JSON 留存；若要快速測試點名表版面，可載入 3 班示範資料。</p>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <button type="button" id="sys-export-all-json" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700">${ICONS.download} 匯出整庫 JSON</button>
+              <button type="button" id="sys-load-demo" class="px-3.5 py-2 rounded-xl border border-forest-300 bg-forest-50 hover:bg-forest-100 text-xs font-semibold text-forest-800">載入示範資料</button>
+            </div>
           </section>
         </div>`;
     }
 
-    // 儲存學期設定；若學期代碼（年-學期）改變，執行原子性資料遷移
-    async function saveSemesterSettings({ schoolName, year, term, startDate, triggerBtn = null }) {
+    async function saveSemesterSettings() {
+      const school = document.getElementById('sys-school').value.trim();
+      const year = Number(document.getElementById('sys-year').value);
+      const term = Number(document.getElementById('sys-term').value);
+      const start = document.getElementById('sys-start').value;
+      if (!school || !year || !start) { toast('請填寫完整學校名稱、學年度與開學日', 'warn'); return; }
       const p = getSemesterPeriod(year, term);
-      if (!startDate || startDate < p.start || startDate > p.end) {
-        toast(`開學日必須落在 ${year} 學年度第 ${term} 學期期間（${p.start} ~ ${p.end}）內`, 'error');
+      if (start < p.start || start > p.end) {
+        toast(`開學日須在 ${p.rocStart} ~ ${p.rocEnd}（${p.start} ~ ${p.end}）期間內`, 'error');
         return;
       }
 
       const oldSemId = state.settings.activeSemesterId;
-      const oldSem = (state.settings.semesters && state.settings.semesters[oldSemId]) || {
-        id: oldSemId, year, term, startDate, archived: false
-      };
       const newSemId = makeSemId(year, term);
 
-      // 代碼未變：僅更新欄位並確保內部 id 與鍵一致
-      if (oldSemId === newSemId) {
-        if (triggerBtn) triggerBtn.disabled = true;
-        try {
-          const nextSem = { ...oldSem, id: newSemId, year, term, startDate };
-          await db.ref().update({
-            'attendance/settings/schoolName': schoolName,
-            [`attendance/settings/semesters/${newSemId}`]: nextSem
-          });
-          state.settings.schoolName = schoolName;
-          state.settings.semesters[newSemId] = nextSem;
-          document.title = `${schoolName} · 點名表列印系統`;
-          await syncPublicRosterSummary({ silent: true });
-          await addLog('修改學期設定', `${year} 學年度第 ${term} 學期（${newSemId}），開學日 ${startDate}`);
-          toast('學期設定已保存', 'success');
-          render();
-        } catch (err) {
-          toast(`保存失敗：${err.message || err.code}`, 'error');
-          if (triggerBtn && triggerBtn.isConnected) triggerBtn.disabled = false;
-        }
-        return;
-      }
-
-      // 代碼改變（例如 115-2 → 115-1）：先確認目標代碼不存在，再原子遷移相關節點
-      if (state.settings.semesters && state.settings.semesters[newSemId]) {
-        toast(`學期「${year} 學年度第 ${term} 學期（${newSemId}）」已存在，無法覆蓋。請直接點擊上方學期按鈕切換！`, 'error');
-        return;
-      }
-
-      const ok = await confirmModal(
-        `偵測到學期代碼將從「${oldSemId}」變更為「${newSemId}」（${year} 學年度第 ${term} 學期）。\n\n系統將自動把目前位於 ${oldSemId} 底下的所有資料（名冊、課表、假日、ispace 同步紀錄與名冊快照標記）一併遷移至 ${newSemId}，並更新公開統計摘要，舊代碼 ${oldSemId} 將移除。\n\n是否立即執行修正與遷移？`,
-        { title: '確認修正學期代碼並遷移資料', confirmText: `遷移至 ${newSemId}` }
-      );
-      if (!ok) return;
-
-      if (triggerBtn) triggerBtn.disabled = true;
-      try {
-        const [rSnap, tSnap, hSnap, iSnap, snSnap, rNew, tNew, hNew] = await Promise.all([
-          db.ref(`attendance/rosters/${oldSemId}`).once('value'),
-          db.ref(`attendance/timetables/${oldSemId}`).once('value'),
-          db.ref(`attendance/holidays/${oldSemId}`).once('value'),
-          db.ref(`attendance/settings/ispaceSync/${oldSemId}`).once('value'),
-          db.ref('attendance/snapshots').once('value'),
-          db.ref(`attendance/rosters/${newSemId}`).once('value'),
-          db.ref(`attendance/timetables/${newSemId}`).once('value'),
-          db.ref(`attendance/holidays/${newSemId}`).once('value')
-        ]);
-
-        if (rNew.exists() || tNew.exists() || hNew.exists()) {
-          toast(`資料庫 ${newSemId} 路徑已殘留資料，為防止覆蓋已中止遷移，請先確認 Firebase 節點內容。`, 'error');
-          if (triggerBtn && triggerBtn.isConnected) triggerBtn.disabled = false;
+      // 若學年度或學期已變更，詢問是否將現有名冊／課表／假日一併遷移至新學期代碼
+      if (newSemId !== oldSemId) {
+        if (state.settings.semesters && state.settings.semesters[newSemId]) {
+          toast(`學期代碼 ${newSemId} 已存在，請直接點擊上方「學期封存與切換」按鈕切換`, 'warn');
           return;
         }
+        const ok = await confirmModal(
+          `您將學期由「${oldSemId}」變更為「${newSemId}」。\n系統將把目前的校名、設定、名冊、課表、假日與快照標記一併遷移至 ${newSemId}，並自動更新公開統計摘要。\n（舊代碼 ${oldSemId} 將移除避免重複。）\n\n確定繼續？`,
+          { title: '變更學期代碼確認', confirmText: `確認遷移至 ${newSemId}` }
+        );
+        if (!ok) return;
 
-        const nextSem = { ...oldSem, id: newSemId, year, term, startDate };
-        const updates = {
-          'attendance/settings/schoolName': schoolName,
-          'attendance/settings/activeSemesterId': newSemId,
-          [`attendance/settings/semesters/${newSemId}`]: nextSem,
-          [`attendance/settings/semesters/${oldSemId}`]: null
+        const updates = {};
+        const nextSemObj = {
+          ...(state.settings.semesters[oldSemId] || {}),
+          id: newSemId,
+          year,
+          term,
+          startDate: start,
+          archived: false
+        };
+        const nextSemesters = { ...state.settings.semesters };
+        delete nextSemesters[oldSemId];
+        nextSemesters[newSemId] = nextSemObj;
+
+        const nextIspaceSync = { ...(state.settings.ispaceSync || {}) };
+        if (nextIspaceSync[oldSemId]) {
+          nextIspaceSync[newSemId] = nextIspaceSync[oldSemId];
+          delete nextIspaceSync[oldSemId];
+        }
+
+        const nextSettings = {
+          ...state.settings,
+          schoolName: school,
+          activeSemesterId: newSemId,
+          semesters: nextSemesters,
+          ispaceSync: nextIspaceSync
         };
 
-        const rVal = rSnap.val();
-        const tVal = tSnap.val();
-        const hVal = hSnap.val();
-        const iVal = iSnap.val();
-        const snVal = snSnap.val() || {};
-
-        if (rVal && Object.keys(rVal).length > 0) {
-          updates[`attendance/rosters/${newSemId}`] = rVal;
-          updates[`attendance/rosters/${oldSemId}`] = null;
-        } else if (rVal != null) {
-          updates[`attendance/rosters/${oldSemId}`] = null;
+        updates['attendance/settings'] = nextSettings;
+        if (Object.keys(state.rosters || {}).length > 0) {
+          updates[`attendance/rosters/${newSemId}`] = state.rosters;
         }
+        updates[`attendance/rosters/${oldSemId}`] = null;
 
-        if (tVal && Object.keys(tVal).length > 0) {
-          updates[`attendance/timetables/${newSemId}`] = tVal;
-          updates[`attendance/timetables/${oldSemId}`] = null;
-        } else if (tVal != null) {
-          updates[`attendance/timetables/${oldSemId}`] = null;
+        if (Object.keys(state.timetables || {}).length > 0) {
+          updates[`attendance/timetables/${newSemId}`] = state.timetables;
         }
+        updates[`attendance/timetables/${oldSemId}`] = null;
 
-        if (hVal && Object.keys(hVal).length > 0) {
-          updates[`attendance/holidays/${newSemId}`] = hVal;
-          updates[`attendance/holidays/${oldSemId}`] = null;
-        } else if (hVal != null) {
-          updates[`attendance/holidays/${oldSemId}`] = null;
+        if (Object.keys(state.holidays || {}).length > 0) {
+          updates[`attendance/holidays/${newSemId}`] = state.holidays;
         }
+        updates[`attendance/holidays/${oldSemId}`] = null;
 
-        if (iVal != null) {
-          updates[`attendance/settings/ispaceSync/${newSemId}`] = iVal;
-          updates[`attendance/settings/ispaceSync/${oldSemId}`] = null;
-        }
-
-        let migratedSnapCount = 0;
-        Object.entries(snVal).forEach(([snId, sn]) => {
+        Object.entries(state.snapshots || {}).forEach(([sid, sn]) => {
           if (sn && sn.semId === oldSemId) {
-            updates[`attendance/snapshots/${snId}/semId`] = newSemId;
-            migratedSnapCount++;
+            updates[`attendance/snapshots/${sid}/semId`] = newSemId;
+            sn.semId = newSemId;
           }
         });
 
-        await db.ref().update(updates);
-
-        // 同步更新本地記憶體狀態
-        state.settings.schoolName = schoolName;
-        state.settings.activeSemesterId = newSemId;
-        delete state.settings.semesters[oldSemId];
-        state.settings.semesters[newSemId] = nextSem;
-        if (!state.settings.ispaceSync) state.settings.ispaceSync = {};
-        if (iVal != null) state.settings.ispaceSync[newSemId] = iVal;
-        delete state.settings.ispaceSync[oldSemId];
-
-        state.rosters = rVal || {};
-        state.timetables = tVal || {};
-        state.holidays = hVal || {};
-        Object.entries(state.snapshots || {}).forEach(([, sn]) => {
-          if (sn && sn.semId === oldSemId) sn.semId = newSemId;
-        });
-
-        document.title = `${schoolName} · 點名表列印系統`;
-        syncSelectionDefaults();
-        await syncPublicRosterSummary({ silent: true });
-        await addLog(
-          '修正學期代碼與遷移資料',
-          `${oldSemId} → ${newSemId}（${year} 學年度第 ${term} 學期，開學日 ${startDate}${migratedSnapCount ? `，同步更新 ${migratedSnapCount} 筆快照標記` : ''}）`
-        );
-        toast(`已完成學期代碼修正與資料遷移（${oldSemId} → ${newSemId}）`, 'success');
-        render();
-      } catch (err) {
-        console.error('saveSemesterSettings migrate failed:', err);
-        toast(`遷移失敗：${err.message || err.code}`, 'error');
-        if (triggerBtn && triggerBtn.isConnected) triggerBtn.disabled = false;
+        try {
+          await db.ref().update(updates);
+          state.settings = nextSettings;
+          document.title = `${school} · 點名表列印系統`;
+          await syncPublicRosterSummary({ silent: true });
+          await addLog('修正學期代碼', `${oldSemId} → ${newSemId}（開學日 ${start}）`);
+          toast(`已將學期代碼遷移為 ${newSemId} 並同步公開統計摘要`, 'success');
+          render();
+        } catch (err) {
+          toast(`遷移失敗：${err.message}`, 'error');
+        }
+        return;
       }
+
+      // 同學期代碼內一般更新
+      state.settings.schoolName = school;
+      state.settings.semesters[oldSemId] = {
+        ...state.settings.semesters[oldSemId],
+        id: oldSemId, year, term, startDate: start
+      };
+      await db.ref('attendance/settings').update({
+        schoolName: school,
+        [`semesters/${oldSemId}`]: state.settings.semesters[oldSemId]
+      });
+      document.title = `${school} · 點名表列印系統`;
+      await syncPublicRosterSummary({ silent: true });
+      await addLog('更新學期設定', `${school} · ${year}-${term} 開學日 ${start}`);
+      toast('學期設定已保存並同步公開統計摘要', 'success');
+      render();
     }
 
     function bindSystemEvents() {
-      // 1. 學期設定
-      const readSemForm = () => {
-        const sem = getActiveSem();
-        return {
-          schoolName: document.getElementById('sys-school').value.trim() || DEFAULT_SETTINGS.schoolName,
-          year: Number(document.getElementById('sys-year').value) || Number(sem.year),
-          term: Number(document.getElementById('sys-term').value) || Number(sem.term),
-          startDate: document.getElementById('sys-start').value || sem.startDate
-        };
-      };
-
-      document.getElementById('sys-save-sem').onclick = (e) => {
-        saveSemesterSettings({ ...readSemForm(), triggerBtn: e.currentTarget });
-      };
-
+      // 一鍵修正學期代碼不一致
       const fixSemBtn = document.getElementById('sys-fix-sem-id');
-      if (fixSemBtn) {
-        fixSemBtn.onclick = (e) => {
-          saveSemesterSettings({ ...readSemForm(), triggerBtn: e.currentTarget });
-        };
-      }
+      if (fixSemBtn) fixSemBtn.onclick = saveSemesterSettings;
 
+      // 儲存學期設定
+      document.getElementById('sys-save-sem').onclick = saveSemesterSettings;
+
+      // 切換封存/使用中學期
       document.querySelectorAll('[data-sys-switch-sem]').forEach(btn => {
         btn.onclick = async () => {
           const targetId = btn.getAttribute('data-sys-switch-sem');
           if (targetId === state.settings.activeSemesterId) return;
-          await db.ref('attendance/settings/activeSemesterId').set(targetId);
+          const oldId = state.settings.activeSemesterId;
+          state.settings.semesters[oldId].archived = true;
+          state.settings.semesters[targetId].archived = false;
           state.settings.activeSemesterId = targetId;
+          await db.ref('attendance/settings').update({
+            activeSemesterId: targetId,
+            [`semesters/${oldId}/archived`]: true,
+            [`semesters/${targetId}/archived`]: false
+          });
           await loadSemesterData(targetId);
           await syncPublicRosterSummary({ silent: true });
-          await addLog('切換學期', `切換使用學期至 ${targetId}`);
+          await addLog('切換學期', `${oldId} → ${targetId}`);
           toast(`已切換至 ${targetId}`, 'success');
           render();
         };
       });
 
-      const ny = document.getElementById('sys-n-year');
-      const nt = document.getElementById('sys-n-term');
-      const ns = document.getElementById('sys-n-start');
-      ny.onchange = () => { state.sys.newSemYear = Number(ny.value); render(); };
-      nt.onchange = () => { state.sys.newSemTerm = Number(nt.value); render(); };
-      ns.onchange = () => { state.sys.newSemStart = ns.value; };
+      // 新學期輸入同步 state
+      document.getElementById('sys-n-year').onchange = (e) => { state.sys.newSemYear = Number(e.target.value); render(); };
+      document.getElementById('sys-n-term').onchange = (e) => {
+        state.sys.newSemTerm = Number(e.target.value);
+        const y = Number(state.sys.newSemYear);
+        state.sys.newSemStart = state.sys.newSemTerm === 1 ? `${y + 1911}-08-30` : `${y + 1912}-02-15`;
+        render();
+      };
+      document.getElementById('sys-n-start').onchange = (e) => { state.sys.newSemStart = e.target.value; };
       document.getElementById('sys-n-copy').onchange = (e) => { state.sys.copyRoster = e.target.checked; };
 
+      // 建立新學期
       document.getElementById('sys-create-sem').onclick = async () => {
-        const y = Number(state.sys.newSemYear);
-        const t = Number(state.sys.newSemTerm);
-        const sd = document.getElementById('sys-n-start').value;
+        const y = Number(document.getElementById('sys-n-year').value);
+        const t = Number(document.getElementById('sys-n-term').value);
+        const start = document.getElementById('sys-n-start').value;
+        const copy = document.getElementById('sys-n-copy').checked;
         const p = getSemesterPeriod(y, t);
-        if (!sd || sd < p.start || sd > p.end) {
-          toast(`新學期開學日須在 ${p.start} ~ ${p.end} 期間內`, 'error');
+        if (!start || start < p.start || start > p.end) {
+          toast(`新學期開學日須在 ${p.rocStart} ~ ${p.rocEnd} 期間內`, 'error');
           return;
         }
         const newId = makeSemId(y, t);
-        if (state.settings.semesters[newId]) {
-          toast(`${y} 學年度第 ${t} 學期已存在，請直接點擊切換`, 'warn');
-          return;
-        }
-        if (!(await confirmModal(`將建立「${y} 學年度第 ${t} 學期」並將目前學期封存${state.sys.copyRoster ? '（一併複製目前班級名冊）' : '（空白名冊）'}，確定繼續？`, { confirmText: '建立新學期' }))) return;
+        if (state.settings.semesters[newId]) { toast(`學期 ${newId} 已存在`, 'warn'); return; }
         const oldId = state.settings.activeSemesterId;
-        const newSem = { id: newId, year: y, term: t, startDate: sd, archived: false, createdAt: Date.now() };
+        const newSem = { id: newId, year: y, term: t, startDate: start, archived: false, createdAt: Date.now() };
         const updates = {
+          'attendance/settings/activeSemesterId': newId,
           [`attendance/settings/semesters/${oldId}/archived`]: true,
-          [`attendance/settings/semesters/${newId}`]: newSem,
-          'attendance/settings/activeSemesterId': newId
+          [`attendance/settings/semesters/${newId}`]: newSem
         };
-        if (state.sys.copyRoster && Object.keys(state.rosters).length > 0) {
+        if (copy && Object.keys(state.rosters).length > 0) {
           updates[`attendance/rosters/${newId}`] = JSON.parse(JSON.stringify(state.rosters));
         }
         await db.ref().update(updates);
@@ -3880,13 +4110,52 @@
         state.settings.activeSemesterId = newId;
         await loadSemesterData(newId);
         await syncPublicRosterSummary({ silent: true });
-        await addLog('建立新學期', `${y} 學年度第 ${t} 學期（開學日 ${sd}，舊學期 ${oldId} 封存）`);
-        toast(`已建立並切換至 ${y} 學年度第 ${t} 學期`, 'success');
+        await addLog('建立新學期', `${newId}（開學日 ${start}，${copy ? '已複製名冊' : '空白名冊'}）`);
+        toast(`已建立並切換至 ${newId}`, 'success');
         render();
       };
 
-      // 2. 白名單
-      document.getElementById('wl-add').onclick = async () => {
+      // 白名單管理
+      document.querySelectorAll('[data-wl-role]').forEach(sel => {
+        sel.onchange = async () => {
+          const k = sel.getAttribute('data-wl-role');
+          const w = state.whitelist[k];
+          if (!w || isSuperAdmin(w.email)) return;
+          const nextRole = sel.value;
+          if (!['admin', 'operator', 'reader'].includes(nextRole)) return;
+          await db.ref(`attendance/whitelist/${k}`).update({ role: nextRole, updatedAt: Date.now() });
+          w.role = nextRole;
+          await addLog('調整白名單角色', `${w.email} → ${getRoleLabel(nextRole)}`);
+          toast(`已調整 ${w.email} 為${getRoleLabel(nextRole)}`, 'success');
+          render();
+        };
+      });
+      document.querySelectorAll('[data-wl-toggle]').forEach(btn => {
+        btn.onclick = async () => {
+          const k = btn.getAttribute('data-wl-toggle');
+          const w = state.whitelist[k];
+          if (!w || isSuperAdmin(w.email)) return;
+          const next = !w.enabled;
+          await db.ref(`attendance/whitelist/${k}`).update({ enabled: next, updatedAt: Date.now() });
+          w.enabled = next;
+          await addLog(next ? '啟用白名單' : '停用白名單', w.email);
+          render();
+        };
+      });
+      document.querySelectorAll('[data-wl-del]').forEach(btn => {
+        btn.onclick = async () => {
+          const k = btn.getAttribute('data-wl-del');
+          const w = state.whitelist[k];
+          if (!w || isSuperAdmin(w.email)) return;
+          if (!(await confirmModal(`確定將「${w.email}」從白名單移除嗎？`, { confirmText: '移除', danger: true }))) return;
+          await db.ref(`attendance/whitelist/${k}`).remove();
+          delete state.whitelist[k];
+          await addLog('刪除白名單', w.email);
+          toast('已移除帳號', 'success');
+          render();
+        };
+      });
+      document.getElementById('wl-add-btn').onclick = async () => {
         const email = document.getElementById('wl-new-email').value.trim().toLowerCase();
         const role = document.getElementById('wl-new-role').value;
         if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { toast('請輸入有效的 Email', 'warn'); return; }
@@ -3898,187 +4167,164 @@
         toast(`已新增 ${email}（${getRoleLabel(role)}）`, 'success');
         render();
       };
-      document.querySelectorAll('select[data-wl-role]').forEach(sel => {
-        sel.onchange = async () => {
-          const k = sel.getAttribute('data-wl-role');
-          const w = state.whitelist[k];
-          const next = sel.value;
-          if (!w || w.role === next) return;
-          try {
-            await db.ref(`attendance/whitelist/${k}`).update({ role: next, updatedAt: Date.now() });
-            w.role = next;
-            await addLog('變更角色', `${w.email} → ${getRoleLabel(next)}`);
-            toast(`已將 ${w.email} 變更為「${getRoleLabel(next)}」`, 'success');
-            render();
-          } catch (err) {
-            toast(`變更角色失敗：${err.message || err.code}（請確認已發佈新版規則）`, 'error');
-            render();
-          }
-        };
-      });
-      document.querySelectorAll('[data-wl-toggle]').forEach(btn => {
-        btn.onclick = async () => {
-          const k = btn.getAttribute('data-wl-toggle');
-          const w = state.whitelist[k];
-          const next = !w.enabled;
-          await db.ref(`attendance/whitelist/${k}`).update({ enabled: next, updatedAt: Date.now() });
-          w.enabled = next;
-          await addLog(next ? '啟用帳號' : '停用帳號', w.email);
-          render();
-        };
-      });
-      document.querySelectorAll('[data-wl-del]').forEach(btn => {
-        btn.onclick = async () => {
-          const k = btn.getAttribute('data-wl-del');
-          const w = state.whitelist[k];
-          if (!(await confirmModal(`確定移除白名單 ${w.email}？`, { confirmText: '刪除', danger: true }))) return;
-          await db.ref(`attendance/whitelist/${k}`).remove();
-          delete state.whitelist[k];
-          await addLog('刪除白名單', w.email);
-          render();
-        };
-      });
 
-      // 3. 跨系統分享與公開統計摘要
-      document.getElementById('sys-publish-summary').onclick = async () => {
+      // 跨系統公開統計摘要
+      const pubBtn = document.getElementById('sys-publish-summary');
+      if (pubBtn) pubBtn.onclick = async () => {
         state.sys.publishingSummary = true;
         render();
-        await syncPublicRosterSummary({ silent: false, reason: '手動重新發布' });
+        await syncPublicRosterSummary({ silent: false, reason: '管理員手動重發' });
         state.sys.publishingSummary = false;
         render();
       };
-      document.getElementById('sys-copy-api-url').onclick = () => copyText(ROSTER_API_URL);
-      document.getElementById('sys-copy-summary-url').onclick = () => copyText(PUBLIC_SUMMARY_URL);
+      const copySdkBtn = document.getElementById('sys-copy-sdk');
+      if (copySdkBtn) copySdkBtn.onclick = () => copyText(`<script src="${ROSTER_API_URL}" defer><\/script>`);
+      const copyRestBtn = document.getElementById('sys-copy-rest');
+      if (copyRestBtn) copyRestBtn.onclick = () => copyText(PUBLIC_SUMMARY_URL);
 
-      // 4. 科目簡稱
-      document.getElementById('ab-add').onclick = async () => {
-        const full = document.getElementById('ab-full').value.trim();
-        const sh = document.getElementById('ab-short').value.trim();
-        if (!full || !sh) { toast('請填寫科目全名與雙字簡稱', 'warn'); return; }
-        if (!state.settings.subjectAbbr) state.settings.subjectAbbr = {};
-        state.settings.subjectAbbr[full] = sh.slice(0, 2);
-        await db.ref('attendance/settings/subjectAbbr').set(state.settings.subjectAbbr);
-        await addLog('更新科目簡稱', `${full} → ${sh.slice(0, 2)}`);
-        toast('科目簡稱已更新', 'success');
+      // 科目簡稱
+      const fixEngBtn = document.getElementById('abbr-fix-eng');
+      if (fixEngBtn) fixEngBtn.onclick = async () => {
+        const next = { ...(state.settings.subjectAbbr || {}) };
+        delete next['英閱讀'];
+        next['英閱繪'] = '英閱';
+        await db.ref('attendance/settings/subjectAbbr').set(next);
+        state.settings.subjectAbbr = next;
+        await addLog('修正科目簡稱', '英閱讀 → 英閱繪（英閱）');
+        toast('已修正為「英閱繪 → 英閱」', 'success');
         render();
       };
-      document.querySelectorAll('[data-ab-del]').forEach(btn => {
+      document.querySelectorAll('[data-abbr-del]').forEach(btn => {
         btn.onclick = async () => {
-          const key = btn.getAttribute('data-ab-del');
-          delete state.settings.subjectAbbr[key];
-          await db.ref('attendance/settings/subjectAbbr').set(state.settings.subjectAbbr);
-          toast(`已刪除 ${key}`, 'success');
+          const full = btn.getAttribute('data-abbr-del');
+          const next = { ...(state.settings.subjectAbbr || {}) };
+          delete next[full];
+          await db.ref('attendance/settings/subjectAbbr').set(next);
+          state.settings.subjectAbbr = next;
           render();
         };
       });
-      const fixLegacy = document.getElementById('ab-fix-legacy');
-      if (fixLegacy) {
-        fixLegacy.onclick = async () => {
-          delete state.settings.subjectAbbr['英閱讀'];
-          state.settings.subjectAbbr['英閱繪'] = '英閱';
-          await db.ref('attendance/settings/subjectAbbr').set(state.settings.subjectAbbr);
-          await addLog('更新科目簡稱', '將「英閱讀」修正為「英閱繪 → 英閱」');
-          toast('已將「英閱讀」修正為「英閱繪 → 英閱」', 'success');
-          render();
-        };
-      }
+      document.getElementById('abbr-add-btn').onclick = async () => {
+        const f = document.getElementById('abbr-new-full').value.trim();
+        const s = document.getElementById('abbr-new-short').value.trim();
+        if (!f || !s) { toast('請輸入完整科目名與簡稱', 'warn'); return; }
+        const next = { ...(state.settings.subjectAbbr || {}), [f]: s };
+        await db.ref('attendance/settings/subjectAbbr').set(next);
+        state.settings.subjectAbbr = next;
+        toast(`已新增 ${f} → ${s}`, 'success');
+        render();
+      };
+      document.getElementById('abbr-save-btn').onclick = async () => {
+        const next = {};
+        document.querySelectorAll('[data-abbr-val]').forEach(inp => {
+          const k = inp.getAttribute('data-abbr-val');
+          const v = inp.value.trim();
+          if (k && v) next[k] = v;
+        });
+        await db.ref('attendance/settings/subjectAbbr').set(next);
+        state.settings.subjectAbbr = next;
+        await addLog('更新科目簡稱', `共 ${Object.keys(next).length} 筆`);
+        toast('已儲存科目簡稱對照表', 'success');
+        render();
+      };
 
-      // 5. ispace 同步與課表匯入
-      document.getElementById('tt-sync-ispace').onclick = openIspaceSyncModal;
-      document.getElementById('tt-excel-input').onchange = (e) => {
+      // 一鍵從 ispace campus-api.js 同步課表
+      const syncIspaceBtn = document.getElementById('sys-sync-ispace');
+      if (syncIspaceBtn) syncIspaceBtn.onclick = openIspaceSyncModal;
+
+      // 備援：課表 JSON 匯入（支援 classroom.json 與完整備份檔中的公開教室節點）
+      document.getElementById('sys-tt-json').onchange = (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = async (ev) => {
+          try {
+            const raw = JSON.parse(ev.target.result);
+            const parsed = normalizeIspaceClassrooms(raw);
+            if (parsed.classCount === 0) {
+              toast('未在 JSON 中找到有效的普通班課表（如 701、801、901）', 'error');
+              return;
+            }
+            const missingAbbr = findMissingAbbreviations(parsed.timetables);
+            openIspaceSyncModal({ preloaded: parsed, sourceLabel: `離線檔案：${file.name}`, missingAbbr });
+          } catch (err) {
+            toast(`JSON 解析失敗：${err.message}`, 'error');
+          }
+        };
+        reader.readAsText(file, 'utf-8');
+        e.target.value = '';
+      };
+
+      // 備援：課表 Excel 匯入
+      document.getElementById('sys-tt-excel').onchange = (e) => {
         const file = e.target.files?.[0];
         if (!file) return;
         handleTimetableExcel(file);
         e.target.value = '';
       };
-      document.getElementById('tt-gen-demo').onclick = async () => {
-        const classes = getSortedClasses();
-        if (classes.length === 0) { toast('請先建立或載入班級名冊', 'warn'); return; }
-        const pool = ['國文', '英語', '數學', '自然科學', '地理', '歷史', '公民', '體育', '生活科技', '視覺藝術', '表演藝術', '音樂', '健康教育', '資訊科技', '本土語', '班級活動', '閱讀理解', '推理導論', '英閱繪', '家政'];
-        const nextTT = {};
-        classes.forEach(([ck], cIdx) => {
-          nextTT[ck] = {};
-          for (let d = 1; d <= 5; d++) {
-            nextTT[ck][String(d)] = {};
-            for (let p = 1; p <= 7; p++) {
-              nextTT[ck][String(d)][String(p)] = pool[(cIdx * 5 + d * 7 + p * 3) % pool.length];
-            }
-          }
-        });
-        const semId = state.settings.activeSemesterId;
-        await db.ref(`attendance/timetables/${semId}`).set(nextTT);
-        state.timetables = nextTT;
-        await addLog('產生示範課表', `${semId} · ${classes.length} 班`);
-        toast(`已為 ${classes.length} 個班級產生示範課表`, 'success');
-        render();
-      };
-      document.getElementById('tt-clear').onclick = async () => {
-        if (!(await confirmModal('確定清除目前學期所有課表資料嗎？', { confirmText: '清除', danger: true }))) return;
-        const semId = state.settings.activeSemesterId;
-        await db.ref(`attendance/timetables/${semId}`).remove();
-        state.timetables = {};
-        toast('已清除課表', 'success');
-        render();
-      };
 
-      // 6. 名冊快照
-      document.getElementById('sn-create').onclick = async () => {
-        await createRosterSnapshot('手動建立快照');
+      // 名冊快照
+      document.getElementById('sys-manual-snap').onclick = async () => {
+        await createRosterSnapshot('管理員手動備份');
         toast('已建立名冊快照', 'success');
         render();
       };
-      document.querySelectorAll('[data-sn-dl]').forEach(btn => {
-        btn.onclick = () => {
-          const id = btn.getAttribute('data-sn-dl');
-          downloadFile(JSON.stringify(state.snapshots[id], null, 2), `roster-${id}.json`);
-        };
-      });
-      document.querySelectorAll('[data-sn-restore]').forEach(btn => {
+      document.querySelectorAll('[data-snap-restore]').forEach(btn => {
         btn.onclick = async () => {
-          const id = btn.getAttribute('data-sn-restore');
-          const sn = state.snapshots[id];
-          if (!sn || !sn.data) return;
-          if (!(await confirmModal(`將以快照「${sn.reason}」(${sn.classCount} 班 / ${sn.studentCount} 人) 覆蓋目前學期名冊，確定還原？`, { confirmText: '確認還原', danger: true }))) return;
+          const sid = btn.getAttribute('data-snap-restore');
+          const sn = state.snapshots[sid];
+          if (!sn) return;
+          if (!(await confirmModal(`確定將目前學期名冊還原為 ${formatDateTimeTW(sn.createdAt)}（${sn.classCount} 班 / ${sn.studentCount} 人）嗎？\n\n系統會先自動備份目前的狀態再進行還原，並同步更新公開統計摘要。`, { title: '還原名冊快照', confirmText: '確認還原' }))) return;
+          await createRosterSnapshot('還原快照前自動保存');
           const semId = state.settings.activeSemesterId;
-          await db.ref(`attendance/rosters/${semId}`).set(sn.data);
-          state.rosters = JSON.parse(JSON.stringify(sn.data));
+          await db.ref(`attendance/rosters/${semId}`).set(sn.data || {});
+          state.rosters = JSON.parse(JSON.stringify(sn.data || {}));
           syncSelectionDefaults();
           await syncPublicRosterSummary({ silent: true });
-          await addLog('還原名冊快照', `${semId} ← ${sn.reason}`);
-          toast('名冊已還原', 'success');
+          await addLog('還原名冊快照', `還原至 ${formatDateTimeTW(sn.createdAt)}（${sn.studentCount} 人）`);
+          toast('已還原名冊快照並同步公開統計摘要', 'success');
           render();
         };
       });
-      document.querySelectorAll('[data-sn-del]').forEach(btn => {
-        btn.onclick = async () => {
-          const id = btn.getAttribute('data-sn-del');
-          if (!(await confirmModal('確定刪除此筆名冊快照？', { confirmText: '刪除', danger: true }))) return;
-          await db.ref(`attendance/snapshots/${id}`).remove();
-          delete state.snapshots[id];
-          render();
+      document.querySelectorAll('[data-snap-dl]').forEach(btn => {
+        btn.onclick = () => {
+          const sid = btn.getAttribute('data-snap-dl');
+          const sn = state.snapshots[sid];
+          if (sn) downloadFile(JSON.stringify(sn, null, 2), `roster_${sid}.json`);
         };
       });
 
-      // 7. 操作紀錄篩選與重新整理
+      // 操作紀錄篩選與重新整理
       document.querySelectorAll('[data-log-filter]').forEach(btn => {
         btn.onclick = () => {
           state.sys.logFilter = btn.getAttribute('data-log-filter');
           render();
         };
       });
-      document.getElementById('sys-refresh-logs').onclick = async () => {
-        const snap = await db.ref('attendance/logs').orderByChild('createdAt').limitToLast(LOG_FETCH_LIMIT).once('value');
-        state.logs = snap.val() || {};
-        render();
+      const refLogsBtn = document.getElementById('sys-refresh-logs');
+      if (refLogsBtn) refLogsBtn.onclick = async () => {
+        try {
+          const snap = await db.ref('attendance/logs').orderByChild('createdAt').limitToLast(LOG_FETCH_LIMIT).once('value');
+          state.logs = snap.val() || {};
+          toast('已重新載入最新操作紀錄', 'success');
+          render();
+        } catch (err) {
+          toast(`重新載入失敗：${err.message}`, 'error');
+        }
       };
 
-      // 載入示範資料
+      // 整庫 JSON 匯出 & 示範資料
+      document.getElementById('sys-export-all-json').onclick = async () => {
+        const snap = await db.ref('attendance').once('value');
+        downloadFile(JSON.stringify(snap.val() || {}, null, 2), `register_backup_${formatYMD(new Date())}.json`);
+        toast('已下載整庫備份 JSON', 'success');
+      };
       document.getElementById('sys-load-demo').onclick = loadDemoData;
     }
 
     function handleTimetableExcel(file) {
       if (typeof XLSX === 'undefined') {
-        toast('Excel 解析元件尚未載入', 'error');
+        toast('Excel 解析元件尚未載入完成', 'error');
         return;
       }
       const reader = new FileReader();
@@ -4088,66 +4334,72 @@
           const ws = wb.Sheets[wb.SheetNames[0]];
           const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
           const nextTT = {};
-          let count = 0;
+          let rowsOk = 0;
           aoa.forEach(cols => {
-            if (!Array.isArray(cols) || cols.length < 5) return;
+            if (!cols || cols.length < 5) return;
             const gc = parseGradeClass(cols[0], cols[1]);
             const wd = parseWeekday(cols[2]);
             const pd = parseInt(String(cols[3]).replace(/[^\d]/g, ''), 10);
-            const subj = String(cols[4] == null ? '' : cols[4]).trim();
+            const subj = cleanIspaceSubject(cols[4]);
             if (!gc || !wd || Number.isNaN(pd) || pd < 1 || pd > 7 || !subj) return;
             const ck = makeClassKey(gc.grade, gc.cls);
             if (!nextTT[ck]) nextTT[ck] = {};
             if (!nextTT[ck][String(wd)]) nextTT[ck][String(wd)] = {};
             nextTT[ck][String(wd)][String(pd)] = subj;
-            count++;
+            rowsOk++;
           });
-          if (count === 0) {
-            toast('未解析到課表資料，請確認欄位：年級 / 班級 / 星期(1-5) / 節次(1-7) / 科目', 'error');
+          if (rowsOk === 0) {
+            toast('未解析到有效課表列，請確認欄位順序：年級 / 班級 / 星期 / 節次 / 科目', 'error');
             return;
           }
           const semId = state.settings.activeSemesterId;
           await db.ref(`attendance/timetables/${semId}`).set(nextTT);
           state.timetables = nextTT;
-          await addLog('匯入課表', `${semId} · ${Object.keys(nextTT).length} 班、共 ${count} 堂`);
+          await addLog('匯入課表 Excel', `${semId} · ${Object.keys(nextTT).length} 班、${rowsOk} 堂課`);
           toast(`成功匯入 ${Object.keys(nextTT).length} 班課表`, 'success');
           render();
         } catch (err) {
-          toast(`解析課表失敗：${err.message}`, 'error');
+          toast(`讀取課表 Excel 失敗：${err.message}`, 'error');
         }
       };
       reader.readAsArrayBuffer(file);
     }
 
     // =========================================================================
-    // 12.5 方案 C：ispace 即時模式切換與一鍵同步預覽（含現場補填雙字簡稱）
+    // 12.5 混合模式：即時讀取 ispace 與預覽確認同步 Modal
     // =========================================================================
-    async function switchToIspaceLive(goToPrint = false) {
+    async function switchToIspaceLive(fromBanner = false) {
       state.pr.timetableSource = 'ispace_live';
-      if (goToPrint && state.tab !== 'print' && state.tab !== 'preview') {
+      if (fromBanner && state.tab !== 'print' && state.tab !== 'preview') {
         state.tab = 'print';
       }
       if (!state.ispace.liveTimetables) {
         await loadIspaceLiveTimetables(true);
       } else {
+        toast('已切換本次預覽與匯出為 ispace 即時課表', 'info');
         render();
       }
     }
 
-    async function loadIspaceLiveTimetables(forceRefresh = true) {
+    async function loadIspaceLiveTimetables(forceRefresh = false) {
       state.ispace.liveLoading = true;
       state.ispace.liveError = null;
       render();
       try {
         const parsed = await fetchIspaceClassrooms({ forceRefresh });
         state.ispace.liveTimetables = parsed.timetables;
-        state.ispace.liveMeta = parsed;
+        state.ispace.liveMeta = {
+          classCount: parsed.classCount,
+          lessonCount: parsed.lessonCount,
+          sourceUpdatedAtMs: parsed.sourceUpdatedAtMs,
+          loadedAt: Date.now()
+        };
         state.ispace.remoteUpdatedAtMs = parsed.sourceUpdatedAtMs;
+        state.ispace.remoteClassCount = parsed.classCount;
         toast(`已即時載入 ispace 課表（${parsed.classCount} 班）`, 'success');
       } catch (err) {
-        console.error('loadIspaceLiveTimetables error:', err);
         state.ispace.liveError = err.message || String(err);
-        toast(`讀取 ispace 課表失敗：${state.ispace.liveError}`, 'error');
+        toast(`讀取 ispace 即時課表失敗：${state.ispace.liveError}`, 'error');
       } finally {
         state.ispace.liveLoading = false;
         render();
@@ -4156,48 +4408,38 @@
 
     function openMissingAbbrQuickModal(missingList) {
       if (!missingList || missingList.length === 0) return;
-      const hasOld = !!(state.settings.subjectAbbr || {})['英閱讀'] && missingList.includes('英閱繪');
       openModal({
-        title: '補填未收錄科目雙字簡稱',
+        title: '補填未收錄雙字簡稱科目',
         size: 'max-w-lg',
         bodyHtml: `
-          <div class="space-y-3 text-xs sm:text-sm">
-            <p class="text-slate-600">以下 3 字以上科目尚未建立雙字簡稱，儲存後將寫入 <code>attendance/settings/subjectAbbr</code> 並立即套用：</p>
-            <div class="space-y-2 max-h-60 overflow-y-auto pr-1">
+          <div class="space-y-3">
+            <p class="text-xs text-slate-600 leading-relaxed">以下 3 字以上科目尚未設定雙字直排簡稱，請確認或修改後儲存，預覽與列印將立即套用。</p>
+            <div class="space-y-2 max-h-72 overflow-y-auto">
               ${missingList.map(subj => `
-                <div class="flex items-center justify-between gap-3 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
-                  <span class="font-medium text-slate-800">${esc(subj)}</span>
-                  <div class="flex items-center gap-2">
-                    <span class="text-slate-400">→</span>
-                    <input type="text" data-qabbr="${esc(subj)}" maxlength="2" value="${esc(subj.slice(0, 2))}" class="w-20 h-9 px-2.5 rounded-lg border border-slate-300 text-center font-semibold text-sm bg-white" />
+                <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-slate-200 bg-slate-50">
+                  <span class="text-sm font-medium text-slate-800">${esc(subj)}</span>
+                  <div class="flex items-center gap-1.5">
+                    <span class="text-xs text-slate-400">→</span>
+                    <input type="text" data-qabbr="${esc(subj)}" value="${esc(subj.slice(0, 2))}" maxlength="4" class="w-20 h-8 px-2 rounded-lg border border-slate-300 bg-white text-center text-sm font-semibold" />
                   </div>
                 </div>
               `).join('')}
             </div>
-            ${hasOld ? `<label class="inline-flex items-center gap-2 text-xs text-amber-800 cursor-pointer"><input type="checkbox" id="qabbr-rm-old" checked class="rounded border-amber-400 text-forest-700" /> 同時移除舊鍵「英閱讀」</label>` : ''}
           </div>`,
         footerHtml: `
           <button type="button" data-modal-close class="px-4 py-2 rounded-lg border border-slate-300 bg-white text-xs font-medium">取消</button>
           <button type="button" id="qabbr-save" class="px-4 py-2 rounded-lg bg-forest-700 hover:bg-forest-800 text-white text-xs font-semibold">儲存簡稱</button>`,
         onBind: (root) => {
           root.querySelector('#qabbr-save').onclick = async () => {
-            const nextAbbr = { ...(state.settings.subjectAbbr || {}) };
-            const changed = [];
+            const next = { ...(state.settings.subjectAbbr || {}) };
             root.querySelectorAll('[data-qabbr]').forEach(inp => {
-              const full = inp.getAttribute('data-qabbr');
-              const val = inp.value.trim().slice(0, 2);
-              if (val) {
-                nextAbbr[full] = val;
-                changed.push(`${full}→${val}`);
-              }
+              const k = inp.getAttribute('data-qabbr');
+              const v = inp.value.trim();
+              if (k && v) next[k] = v;
             });
-            if (root.querySelector('#qabbr-rm-old')?.checked) {
-              delete nextAbbr['英閱讀'];
-            }
-            await db.ref('attendance/settings/subjectAbbr').set(nextAbbr);
-            state.settings.subjectAbbr = nextAbbr;
-            await addLog('補填科目簡稱', changed.join('、'));
-            toast('雙字簡稱已儲存並套用', 'success');
+            await db.ref('attendance/settings/subjectAbbr').set(next);
+            state.settings.subjectAbbr = next;
+            toast(`已補齊 ${missingList.length} 筆科目簡稱`, 'success');
             closeModal();
             render();
           };
@@ -4205,291 +4447,243 @@
       });
     }
 
-    async function openIspaceSyncModal() {
-      openModal({
-        title: '從 ispace 同步全校課表快照',
-        size: 'max-w-2xl',
-        bodyHtml: `
-          <div id="isync-body" class="py-8 flex flex-col items-center justify-center gap-3 text-slate-600">
-            <div class="w-8 h-8 rounded-full border-4 border-forest-200 border-t-forest-700 animate-spin"></div>
-            <p class="text-sm font-medium">正在強制讀取 ispace 最新公開教室課表…</p>
-            <p class="text-xs text-slate-400">來源：campus-api.js（略過 cache，僅讀取 public_campus/classroom）</p>
-          </div>`,
-        footerHtml: `<button type="button" data-modal-close class="px-4 py-2 rounded-lg border border-slate-300 bg-white text-xs font-medium">關閉</button>`
-      });
-
-      try {
-        const parsed = await fetchIspaceClassrooms({ forceRefresh: true });
-        renderIspaceSyncPreview(parsed, 'ispace campus-api.js（即時讀取）');
-      } catch (err) {
-        console.error('ispace sync fetch error:', err);
-        const body = document.getElementById('isync-body');
-        if (!body) return;
-        body.className = 'space-y-4 text-sm';
-        body.innerHTML = `
-          <div class="bg-rose-50 border border-rose-200 rounded-xl p-4 text-rose-800 space-y-1.5">
-            <div class="font-bold">無法讀取 ispace 即時課表</div>
-            <div class="text-xs leading-relaxed">${esc(err.message || String(err))}</div>
-          </div>
-          <p class="text-xs text-slate-500 leading-relaxed">
-            您也可以重試連線，或手動上傳從 ispace 匯出的 JSON 檔案進行離線同步（本系統僅會擷取教室課表欄位，自動忽略 IP / MAC 等敏感資料）。
-          </p>
-          <div class="flex flex-wrap gap-2">
-            <button type="button" id="isync-retry" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-forest-700 hover:bg-forest-800 text-white text-xs font-semibold">${ICONS.refresh} 重試連線</button>
-            <label class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-xs font-semibold cursor-pointer">
-              ${ICONS.upload} 手動選擇 ispace JSON 檔
-              <input type="file" id="isync-json-file" accept=".json,application/json" class="hidden" />
-            </label>
-          </div>`;
-        document.getElementById('isync-retry').onclick = openIspaceSyncModal;
-        document.getElementById('isync-json-file').onchange = (e) => {
-          const f = e.target.files?.[0];
-          if (!f) return;
-          const reader = new FileReader();
-          reader.onload = () => {
-            try {
-              const raw = JSON.parse(String(reader.result));
-              const parsed = normalizeIspaceClassrooms(raw);
-              if (parsed.classCount === 0) {
-                toast('此 JSON 檔中找不到任何普通班課表', 'error');
-                return;
-              }
-              renderIspaceSyncPreview(parsed, `本機檔案：${f.name}`);
-            } catch {
-              toast('JSON 格式解析失敗', 'error');
-            }
-          };
-          reader.readAsText(f, 'utf-8');
-        };
-      }
-    }
-
-    function renderIspaceSyncPreview(parsed, sourceLabel) {
-      const rosterKeys = Object.keys(state.rosters || {});
-      const matchedRosterKeys = Object.keys(parsed.timetables).filter(k => rosterKeys.includes(k));
-      const missingAbbrs = findMissingAbbreviations(parsed.timetables);
-      const hasLegacyOld = !!(state.settings.subjectAbbr || {})['英閱讀'] && missingAbbrs.includes('英閱繪');
-
-      const skipCountMap = {};
-      parsed.skipped.forEach(s => {
-        const label = `${s.building ? `${s.building} ` : ''}${s.name}`;
-        skipCountMap[label] = (skipCountMap[label] || 0) + 1;
-      });
-      const skipDisplay = Object.entries(skipCountMap).map(([lbl, cnt]) => cnt > 1 ? `${lbl} ×${cnt}` : lbl);
+    // 同步前預覽確認 Modal（含略過教室清單、未收錄簡稱就地補填、變更班級差異統計）
+    function openIspaceSyncModal(opts = {}) {
+      const hasPreloaded = !!(opts && opts.preloaded);
+      const semId = state.settings.activeSemesterId;
+      const sourceLabel = hasPreloaded ? (opts.sourceLabel || '離線檔案') : 'ispace 公開課表 API';
 
       openModal({
-        title: `確認同步 ispace 課表快照（${sourceLabel}）`,
+        title: `同步課表預覽確認（${semId}）`,
         size: 'max-w-2xl',
-        bodyHtml: `
-          <div class="space-y-4 text-xs sm:text-sm">
-            <!-- 統計卡片 -->
-            <div class="grid grid-cols-3 gap-2.5">
-              <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 text-center">
-                <div class="text-xs text-slate-500">可配對普通班</div>
-                <div class="text-xl font-bold text-forest-800 tabular-nums">${parsed.classCount}</div>
-              </div>
-              <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 text-center">
-                <div class="text-xs text-slate-500">有效堂數（1~7 節）</div>
-                <div class="text-xl font-bold text-slate-900 tabular-nums">${parsed.lessonCount}</div>
-              </div>
-              <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 text-center">
-                <div class="text-xs text-slate-500">略過非普通班/空位</div>
-                <div class="text-xl font-bold text-slate-600 tabular-nums">${parsed.skipped.length}</div>
-              </div>
-            </div>
-
-            <div class="text-xs text-slate-500">
-              來源資料時間：<strong>${parsed.sourceUpdatedAtMs ? esc(formatDateTimeTW(parsed.sourceUpdatedAtMs)) : '未標註'}</strong> · 已自動剝離尾端（教師姓名）且僅取週一～五第 1～7 節。
-            </div>
-
-            <!-- 匯入範圍選擇 -->
-            <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2 text-xs sm:text-sm">
-              <div class="font-semibold text-slate-700 text-xs">同步寫入範圍（目標學期：${esc(state.settings.activeSemesterId)}）</div>
-              <label class="flex items-center gap-2 cursor-pointer">
-                <input type="radio" name="isync-mode" value="all" checked class="text-forest-700" />
-                <span>同步全部可配對普通班（<strong>${parsed.classCount}</strong> 班，完整覆寫本學期快照）</span>
-              </label>
-              <label class="flex items-center gap-2 ${matchedRosterKeys.length === 0 ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}">
-                <input type="radio" name="isync-mode" value="roster_only" ${matchedRosterKeys.length === 0 ? 'disabled' : ''} class="text-forest-700" />
-                <span>僅更新目前名冊已存在的班級（<strong>${matchedRosterKeys.length}</strong> 班相符）</span>
-              </label>
-            </div>
-
-            <!-- 未收錄 3 字以上科目現場補填 -->
-            ${missingAbbrs.length > 0 ? `
-              <div class="bg-amber-50 border border-amber-300 rounded-xl p-3.5 space-y-2.5">
-                <div class="font-bold text-amber-950 text-xs sm:text-sm">發現 ${missingAbbrs.length} 個尚未設定雙字簡稱的 3 字以上科目（請確認後一併儲存）：</div>
-                <div class="space-y-2 max-h-44 overflow-y-auto pr-1">
-                  ${missingAbbrs.map(subj => `
-                    <div class="flex items-center justify-between gap-3 bg-white border border-amber-200 rounded-lg px-3 py-1.5">
-                      <span class="font-medium text-slate-800">${esc(subj)}</span>
-                      <div class="flex items-center gap-2">
-                        <span class="text-xs text-slate-400">雙字簡稱 →</span>
-                        <input type="text" data-isync-abbr="${esc(subj)}" maxlength="2" value="${esc(subj.slice(0, 2))}" class="w-16 h-8 px-2 rounded-lg border border-amber-400 text-center font-bold text-sm" />
-                      </div>
-                    </div>
-                  `).join('')}
-                </div>
-                ${hasLegacyOld ? `
-                  <label class="inline-flex items-center gap-2 text-xs text-amber-900 cursor-pointer pt-0.5">
-                    <input type="checkbox" id="isync-rm-legacy" checked class="rounded border-amber-400 text-forest-700" />
-                    <span>同步時一併移除舊鍵「英閱讀」（改以「英閱繪」為準）</span>
-                  </label>
-                ` : ''}
-              </div>
-            ` : `
-              <div class="bg-emerald-50 border border-emerald-200 rounded-xl px-3.5 py-2.5 text-xs text-emerald-900 font-medium">
-                所有 3 字以上科目（含英閱繪等）皆已收錄雙字簡稱，可直接寫入快照。
-              </div>
-            `}
-
-            <!-- 可展開的略過清單 -->
-            ${skipDisplay.length > 0 ? `
-              <details class="border border-slate-200 rounded-xl px-3.5 py-2 text-xs text-slate-600">
-                <summary class="cursor-pointer font-semibold text-slate-700 select-none">檢視已略過的非普通班／空位（共 ${parsed.skipped.length} 筆）</summary>
-                <div class="mt-2 flex flex-wrap gap-1.5 pt-2 border-t border-slate-100">
-                  ${skipDisplay.map(txt => `<span class="px-2 py-0.5 rounded bg-slate-100 border border-slate-200">${esc(txt)}</span>`).join('')}
-                </div>
-              </details>
-            ` : ''}
-          </div>`,
+        bodyHtml: hasPreloaded
+          ? `<div id="isync-body"></div>`
+          : `<div id="isync-body" class="py-8 flex flex-col items-center justify-center gap-3 text-slate-500">
+               <div class="w-8 h-8 rounded-full border-4 border-forest-200 border-t-forest-700 animate-spin"></div>
+               <p class="text-sm font-medium">正在透過 campus-api.js 讀取最新課表…</p>
+             </div>`,
         footerHtml: `
           <button type="button" data-modal-close class="px-4 py-2 rounded-lg border border-slate-300 bg-white text-xs font-medium">取消</button>
-          <button type="button" id="isync-commit" class="px-4 py-2 rounded-lg bg-forest-700 hover:bg-forest-800 text-white text-xs font-semibold">確認同步並儲存快照</button>`,
-        onBind: (root) => {
-          root.querySelector('#isync-commit').onclick = async () => {
-            const btn = root.querySelector('#isync-commit');
-            btn.disabled = true;
-            btn.textContent = '寫入快照中…';
-            try {
-              const mode = root.querySelector('input[name="isync-mode"]:checked')?.value || 'all';
-              const semId = state.settings.activeSemesterId;
-              const nextTT = mode === 'roster_only'
-                ? (() => {
-                    const merged = JSON.parse(JSON.stringify(state.timetables || {}));
-                    matchedRosterKeys.forEach(k => { merged[k] = parsed.timetables[k]; });
-                    return merged;
-                  })()
-                : parsed.timetables;
+          <button type="button" id="isync-commit" disabled class="px-4 py-2 rounded-lg bg-forest-700 hover:bg-forest-800 text-white text-xs font-semibold disabled:opacity-40">確認寫入本學期課表快照</button>`,
+        onBind: async (root) => {
+          const bodyEl = root.querySelector('#isync-body');
+          const commitBtn = root.querySelector('#isync-commit');
+          let parsed = opts.preloaded || null;
 
+          if (!parsed) {
+            try {
+              parsed = await fetchIspaceClassrooms({ forceRefresh: true });
+            } catch (err) {
+              bodyEl.innerHTML = `
+                <div class="bg-rose-50 border border-rose-200 rounded-xl p-4 text-sm text-rose-800 space-y-2">
+                  <div class="font-bold">連線 ispace 課表失敗</div>
+                  <div class="text-xs leading-relaxed">${esc(err.message || err)}</div>
+                  <div class="text-xs text-rose-700">提示：您可先改用「上傳 JSON 備援」或「匯入課表 Excel 備援」。</div>
+                </div>`;
+              return;
+            }
+          }
+
+          renderIspaceSyncPreview(bodyEl, parsed, sourceLabel);
+          commitBtn.disabled = false;
+
+          commitBtn.onclick = async () => {
+            commitBtn.disabled = true;
+            commitBtn.textContent = '寫入中…';
+            try {
+              // 收集並儲存管理員於預覽視窗補填的新簡稱
               const nextAbbr = { ...(state.settings.subjectAbbr || {}) };
-              const savedAbbrs = [];
+              let abbrAdded = 0;
               root.querySelectorAll('[data-isync-abbr]').forEach(inp => {
-                const full = inp.getAttribute('data-isync-abbr');
-                const val = inp.value.trim().slice(0, 2);
-                if (val) {
-                  nextAbbr[full] = val;
-                  savedAbbrs.push(`${full}→${val}`);
+                const k = inp.getAttribute('data-isync-abbr');
+                const v = inp.value.trim();
+                if (k && v) {
+                  nextAbbr[k] = v;
+                  abbrAdded++;
                 }
               });
-              if (root.querySelector('#isync-rm-legacy')?.checked) {
-                delete nextAbbr['英閱讀'];
-              }
 
-              const writeClassCount = Object.keys(nextTT).length;
-              let writeLessonCount = 0;
-              Object.values(nextTT).forEach(w => Object.values(w || {}).forEach(d => { writeLessonCount += Object.keys(d || {}).length; }));
               const syncMeta = {
                 syncedAt: Date.now(),
+                syncedBy: state.user.email,
+                source: hasPreloaded ? 'json_backup' : 'ispace_campus_api',
                 sourceUpdatedAtMs: parsed.sourceUpdatedAtMs || null,
-                classCount: writeClassCount,
-                lessonCount: writeLessonCount,
-                syncedBy: state.user.email
+                classCount: parsed.classCount,
+                lessonCount: parsed.lessonCount
               };
 
-              await db.ref().update({
-                [`attendance/timetables/${semId}`]: nextTT,
-                'attendance/settings/subjectAbbr': nextAbbr,
+              const updates = {
+                [`attendance/timetables/${semId}`]: parsed.timetables,
                 [`attendance/settings/ispaceSync/${semId}`]: syncMeta
-              });
+              };
+              if (abbrAdded > 0) {
+                updates['attendance/settings/subjectAbbr'] = nextAbbr;
+              }
+              await db.ref().update(updates);
 
-              state.timetables = nextTT;
-              state.settings.subjectAbbr = nextAbbr;
+              state.timetables = parsed.timetables;
               if (!state.settings.ispaceSync) state.settings.ispaceSync = {};
               state.settings.ispaceSync[semId] = syncMeta;
-              state.ispace.liveTimetables = parsed.timetables;
-              state.ispace.liveMeta = parsed;
+              if (abbrAdded > 0) state.settings.subjectAbbr = nextAbbr;
               state.ispace.hasUpdate = false;
-              state.pr.timetableSource = 'snapshot';
+              state.ispace.remoteUpdatedAtMs = parsed.sourceUpdatedAtMs || state.ispace.remoteUpdatedAtMs;
+              state.ispace.remoteClassCount = parsed.classCount;
+              state.ispace.liveTimetables = parsed.timetables;
+              state.ispace.liveMeta = {
+                classCount: parsed.classCount,
+                lessonCount: parsed.lessonCount,
+                sourceUpdatedAtMs: parsed.sourceUpdatedAtMs,
+                loadedAt: Date.now()
+              };
 
               await addLog(
-                '從 ispace 同步課表',
-                `${semId} · ${writeClassCount} 班、${writeLessonCount} 堂（${mode === 'roster_only' ? '僅更新名冊既有班級' : '完整同步快照'}）${savedAbbrs.length ? `；補填簡稱：${savedAbbrs.join('、')}` : ''}`
+                '同步 ispace 課表',
+                `${semId} · ${parsed.classCount} 班、${parsed.lessonCount} 堂課（來源：${sourceLabel}${abbrAdded > 0 ? `，補填簡稱 ${abbrAdded} 筆` : ''}）`
               );
-              toast(`已同步 ${writeClassCount} 班課表快照${savedAbbrs.length ? `，並儲存 ${savedAbbrs.length} 筆簡稱` : ''}`, 'success');
+              toast(`已同步 ${parsed.classCount} 班課表快照（共 ${parsed.lessonCount} 堂）`, 'success');
               closeModal();
               render();
             } catch (err) {
-              toast(`寫入快照失敗：${err.message}`, 'error');
-              btn.disabled = false;
-              btn.textContent = '確認同步並儲存快照';
+              toast(`寫入課表快照失敗：${err.message}`, 'error');
+              commitBtn.disabled = false;
+              commitBtn.textContent = '確認寫入本學期課表快照';
             }
           };
         }
       });
     }
 
-    // 載入測試示範資料（3 班＋長姓名＋空號＋課表＋假日，方便即刻體驗）
-    async function loadDemoData() {
-      const ok = await confirmModal('將寫入 3 個示範班級（7年1班、7年2班、8年1班）、示範課表與 2 筆假日（含停課型與備註型）至目前學期，供預覽測試。是否繼續？', { title: '載入示範資料', confirmText: '確認載入' });
-      if (!ok) return;
+    function renderIspaceSyncPreview(bodyEl, parsed, sourceLabel) {
+      const oldTT = state.timetables || {};
+      const oldKeys = Object.keys(oldTT);
+      const newKeys = Object.keys(parsed.timetables);
+      let changedCount = 0;
+      newKeys.forEach(ck => {
+        if (JSON.stringify(oldTT[ck] || {}) !== JSON.stringify(parsed.timetables[ck] || {})) changedCount++;
+      });
+      const removedCount = oldKeys.filter(ck => !parsed.timetables[ck]).length;
+      const missingAbbr = findMissingAbbreviations(parsed.timetables);
 
+      bodyEl.innerHTML = `
+        <div class="space-y-3.5 text-xs sm:text-sm">
+          <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+            <span>來源：<strong class="text-slate-800">${esc(sourceLabel)}</strong></span>
+            <span>來源時間：<strong class="text-slate-800">${parsed.sourceUpdatedAtMs ? esc(formatDateTimeTW(parsed.sourceUpdatedAtMs)) : '未提供'}</strong></span>
+          </div>
+
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <div class="bg-forest-50 border border-forest-200 rounded-xl p-3 text-center">
+              <div class="text-[11px] text-forest-700">普通班數</div>
+              <div class="text-xl font-bold text-forest-900 tabular-nums">${parsed.classCount}</div>
+            </div>
+            <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 text-center">
+              <div class="text-[11px] text-slate-500">總堂數</div>
+              <div class="text-xl font-bold text-slate-900 tabular-nums">${parsed.lessonCount}</div>
+            </div>
+            <div class="bg-sky-50 border border-sky-200 rounded-xl p-3 text-center">
+              <div class="text-[11px] text-sky-700">新增/異動班級</div>
+              <div class="text-xl font-bold text-sky-900 tabular-nums">${changedCount}</div>
+            </div>
+            <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 text-center">
+              <div class="text-[11px] text-slate-500">已略過空間</div>
+              <div class="text-xl font-bold text-slate-700 tabular-nums">${parsed.skipped.length}</div>
+            </div>
+          </div>
+
+          ${removedCount > 0 ? `<div class="bg-amber-50 border border-amber-200 rounded-xl p-2.5 text-xs text-amber-900">提醒：原有快照中有 <strong>${removedCount}</strong> 班未出現在新課表中，寫入後將以新版取代。</div>` : ''}
+
+          ${missingAbbr.length > 0 ? `
+            <div class="bg-amber-50 border border-amber-200 rounded-xl p-3 space-y-2">
+              <div class="text-xs font-bold text-amber-950">偵測到 ${missingAbbr.length} 個未收錄雙字簡稱的新科目（可在此直接確認後一併儲存）：</div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-36 overflow-y-auto">
+                ${missingAbbr.map(subj => `
+                  <div class="flex items-center justify-between gap-2 bg-white border border-amber-200 rounded-lg px-2.5 py-1.5 text-xs">
+                    <span class="font-medium text-slate-800 truncate">${esc(subj)}</span>
+                    <input type="text" data-isync-abbr="${esc(subj)}" value="${esc(subj.slice(0, 2))}" maxlength="4" class="w-14 h-7 px-1 rounded border border-amber-300 text-center font-semibold" />
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          ` : `
+            <div class="bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2 text-xs text-emerald-800">
+              所有 3 字以上科目（共解析出 ${parsed.allSubjects.length} 種科目）皆已收錄雙字簡稱。
+            </div>
+          `}
+
+          ${parsed.skipped.length > 0 ? `
+            <details class="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs">
+              <summary class="cursor-pointer font-semibold text-slate-700 select-none">查看已略過的 ${parsed.skipped.length} 筆非普通班／空白格位（特教、行政或會議室）</summary>
+              <div class="mt-2 flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
+                ${parsed.skipped.map(sk => `<span class="px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-600">${sk.building ? `${esc(sk.building)} · ` : ''}${esc(sk.name)}</span>`).join('')}
+              </div>
+            </details>
+          ` : ''}
+
+          <p class="text-[11px] text-slate-500 leading-relaxed">
+            已自動移除所有科目括號內的教師姓名，且完全忽略 IP / MAC 等內部網路欄位；按下確認後才會覆寫本學期課表快照。
+          </p>
+        </div>`;
+    }
+
+    // 載入 3 班示範資料（7年1班、7年2班、8年1班），方便首次測試完整排版、假日、轉出空號與 PDF 匯出
+    async function loadDemoData() {
+      if (state.role !== 'admin') { toast('僅管理員可載入示範資料', 'warn'); return; }
+      const semId = state.settings.activeSemesterId;
       const sampleNames = [
-        '高山明月', '毛志豪', '朱敏宇', '余宇傑', '雷恩子', '詹璧昕', '石欣動', '文沐涵', '曾悅青',
-        '康建華', '胡敏可', '簡奕宣', '段翰一', '韓夢瑩', '方涵建', '龔妍欣', '沈清祥', '展晨傑',
-        '孫墨俊', '葉依彤', '萬翰夢', '謝嘉瑞', '范琪承', '賴可欣', '傅容宇', '白欣玲', '徐怡欣', '薛一熙'
+        '王小明','林美麗','張志華','陳建宏','黃雅婷','李承恩','吳佳穎','劉宇軒','蔡佩珊','楊宗翰',
+        '許舒婷','鄭柏翰','謝宜庭','郭家豪','洪思妤','邱冠宇','曾子軒','廖欣儀','賴明哲','徐語彤',
+        '周俊瑋','葉品妍','蘇家齊','莊雅筑','呂建志','江宇翔','何郁婷','蕭文傑','羅雅涵','高哲維',
+        '潘依玲','簡聖傑','朱柏宇','鍾心妍','游宗佑'
       ];
-      const rosters = {};
-      [[7, 1], [7, 2], [8, 1]].forEach(([g, c]) => {
-        const ck = makeClassKey(g, c);
-        const seats = {};
-        sampleNames.forEach((nm, i) => {
-          const seat = i + 1;
-          if (g === 8 && seat === 11) return; // 示範空號（連座號不印）
-          if (g === 7 && c === 1 && seat === 1) {
-            seats[String(seat)] = { name: `${nm} A. Masaw`, displayName: nm }; // 示範長姓名自動取中文
+      const makeSeats = (skipSeat) => {
+        const s = {};
+        sampleNames.forEach((nm, idx) => {
+          const seat = idx + 1;
+          if (seat === skipSeat) return; // 模擬轉出空號
+          if (seat === 34) {
+            s[String(seat)] = { name: '林亞當 Wang Ya-Dang', displayName: '林亞當' };
           } else {
-            seats[String(seat)] = { name: nm };
+            s[String(seat)] = { name: nm };
           }
         });
-        rosters[ck] = { grade: g, cls: c, seats };
-      });
+        return s;
+      };
+      const demoRosters = {
+        '7_01': { grade: 7, cls: 1, seats: makeSeats(12) },
+        '7_02': { grade: 7, cls: 2, seats: makeSeats(20) },
+        '8_01': { grade: 8, cls: 1, seats: makeSeats(null) }
+      };
+      const baseTT = {
+        '1': { '1': '國文', '2': '數學', '3': '英文', '4': '自然科學', '5': '歷史', '6': '體育', '7': '班級活動' },
+        '2': { '1': '英文', '2': '國文', '3': '數學', '4': '資訊科技', '5': '健康教育', '6': '地理', '7': '視覺藝術' },
+        '3': { '1': '數學', '2': '國文', '3': '自然科學', '4': '本土語', '5': '童軍', '6': '閱讀理解', '7': '社團' },
+        '4': { '1': '國文', '2': '英文', '3': '公民', '4': '生活科技', '5': '表演藝術', '6': '數學', '7': '體育' },
+        '5': { '1': '自然科學', '2': '數學', '3': '英文', '4': '國文', '5': '英閱繪', '6': '輔導', '7': '邏輯思考' }
+      };
+      const demoTT = { '7_01': baseTT, '7_02': baseTT, '8_01': baseTT };
 
-      const pool = ['英語', '體育', '本土語', '數學', '閱讀理解', '自然科學', '生活科技', '邏輯思考', '地理', '健康教育', '視覺藝術', '家政', '科學應用', '表演藝術', '童軍', '國文', '班級活動', '資訊科技'];
-      const timetables = {};
-      Object.keys(rosters).forEach((ck, ci) => {
-        timetables[ck] = {};
-        for (let d = 1; d <= 5; d++) {
-          timetables[ck][String(d)] = {};
-          for (let p = 1; p <= 7; p++) {
-            timetables[ck][String(d)][String(p)] = pool[(ci * 4 + d * 5 + p) % pool.length];
-          }
-        }
-      });
-
-      const sem = getActiveSem();
-      const w3Dates = getWeekDates(sem.startDate, 3);
-      const holidays = {
-        demo_note: { date: w3Dates[1], label: '段考', type: 'note', updatedAt: Date.now(), updatedBy: state.user.email },
-        demo_suspend: { date: w3Dates[2], label: '校慶停課', type: 'suspend', updatedAt: Date.now(), updatedBy: state.user.email }
+      const w3Dates = getWeekDates(getActiveSem().startDate, 3);
+      const demoHolidays = {
+        'demo_h1': { date: w3Dates[2], label: '教師節停課', type: 'suspend', updatedAt: Date.now(), updatedBy: state.user.email },
+        'demo_h2': { date: w3Dates[4], label: '段考', type: 'note', updatedAt: Date.now(), updatedBy: state.user.email }
       };
 
-      const semId = state.settings.activeSemesterId;
-      await db.ref().update({
-        [`attendance/rosters/${semId}`]: rosters,
-        [`attendance/timetables/${semId}`]: timetables,
-        [`attendance/holidays/${semId}`]: holidays
-      });
-      state.rosters = rosters;
-      state.timetables = timetables;
-      state.holidays = holidays;
+      const updates = {
+        [`attendance/rosters/${semId}`]: demoRosters,
+        [`attendance/timetables/${semId}`]: demoTT,
+        [`attendance/holidays/${semId}`]: demoHolidays
+      };
+      await db.ref().update(updates);
+      state.rosters = demoRosters;
+      state.timetables = demoTT;
+      state.holidays = demoHolidays;
       state.pr.weekStart = 3;
       state.pr.weekEnd = 3;
       state.pr.pickDate = w3Dates[0];
       syncSelectionDefaults();
       await syncPublicRosterSummary({ silent: true });
-      await addLog('載入示範資料', `${semId} · 3 班示範名冊、課表與 2 筆假日`);
-      toast('示範資料已載入，點擊「前往預覽列印」即可檢視排版！', 'success');
+      await addLog('載入示範資料', `${semId} · 3 班名冊、課表與 2 筆範例假日`);
+      toast('已載入 3 班示範資料（第 3 週含停課型與備註型範例）', 'success');
       render();
     }
 
